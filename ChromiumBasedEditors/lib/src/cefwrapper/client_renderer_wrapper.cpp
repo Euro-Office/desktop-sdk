@@ -73,6 +73,21 @@
 #include "../../tools/tools.h"
 
 
+// Callback ids come from our own shims and are placed inside a JS string
+// literal that runs in another frame: accept only this charset.
+static bool IsSafeCallbackId(const std::string& sId)
+{
+	if (sId.empty() || sId.length() > 64)
+		return false;
+	for (std::string::size_type i = 0; i < sId.length(); ++i)
+	{
+		const char c = sId[i];
+		if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'))
+			return false;
+	}
+	return true;
+}
+
 class CCloudInfo
 {
 public:
@@ -5065,7 +5080,14 @@ window.AscDesktopEditor.CallInFrame(\"" +
 			}
 			else if (name == "_sendCloudsRequest")
 			{
+				retval = CefV8Value::CreateUndefined();
+
+				if (1 != arguments.size() || !arguments[0]->IsString())
+					return true;
+
 				std::string sCallbackId = arguments[0]->GetStringValue().ToString();
+				if (!IsSafeCallbackId(sCallbackId))
+					return true;
 
 				CefRefPtr<CefBrowser> browser = CefV8Context::GetCurrentContext()->GetBrowser();
 				CefRefPtr<CefFrame> callerFrame = CefV8Context::GetCurrentContext()->GetFrame();
@@ -5087,9 +5109,17 @@ window.AscDesktopEditor._onGetCloudsResponse(" + std::to_string(callerFrameId) +
 			}
 			else if (name == "_onGetCloudsResponse")
 			{
+				retval = CefV8Value::CreateUndefined();
+
+				if (3 != arguments.size() || !arguments[1]->IsString() || !arguments[2]->IsString())
+					return true;
+
 				int64_t targetFrameId = (int64_t)arguments[0]->GetDoubleValue();
 				std::string sCallbackId = arguments[1]->GetStringValue().ToString();
 				std::string sJson = arguments[2]->GetStringValue().ToString();
+
+				if (!IsSafeCallbackId(sCallbackId))
+					return true;
 
 				CefRefPtr<CefBrowser> browser =
 					CefV8Context::GetCurrentContext()->GetBrowser();
