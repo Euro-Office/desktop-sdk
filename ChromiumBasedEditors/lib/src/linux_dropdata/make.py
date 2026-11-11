@@ -1,3 +1,4 @@
+#!/usr/bin/env python
 # Copyright (C) Ascensio System SIA, 2009-2026
 #
 # This program is a free software product. You can redistribute it and/or
@@ -30,8 +31,6 @@
 # Public License v3.
 #
 # SPDX-License-Identifier: AGPL-3.0-only
-
-#!/usr/bin/env python
 
 import sys
 sys.path.append('../../../../../build_tools/scripts')
