@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: Euro-Office contributors
+
+version = 1
+
+# Vendored CEF sample code
+[[annotations]]
+path = "ChromiumBasedEditors/lib/src/cef/**"
+SPDX-FileCopyrightText = ["The Chromium Embedded Framework Authors", "Ascensio System SIA", "Euro-Office contributors"]
+SPDX-License-Identifier = "BSD-3-Clause"
+
+# Based on a Qt example
+[[annotations]]
+path = "ChromiumBasedEditors/videoplayerlib/src/qascvideowidget.cpp"
+SPDX-FileCopyrightText = ["2015 The Qt Company Ltd.", "Ascensio System SIA", "Euro-Office contributors"]
+SPDX-License-Identifier = "BSD-3-Clause"
+
+# Files that can't hold our notice (.ps1, .hcl, .cfg, .m4, .spec, .iss, bake Dockerfiles): unchanged upstream
+[[annotations]]
+path = [
+    "ChromiumBasedEditors/app/install/apt-rpm/ivolgapro-desktopeditors.spec",
+    "ChromiumBasedEditors/app/install/apt-rpm/onlyoffice-desktopeditor.spec",
+    "ChromiumBasedEditors/app/install/rpm/onlyoffice-desktopeditor.spec",
+]
+SPDX-FileCopyrightText = "Ascensio System SIA"
+SPDX-License-Identifier = "AGPL-3.0-only"
