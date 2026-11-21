@@ -83,6 +83,10 @@ fi
 # and the final .app bundle Xcode's own script copies it into.
 ln -sfn "${CEF_FRAMEWORK_DIR}" "${OUT_DIR}/$(basename "${CEF_FRAMEWORK_DIR}")"
 
+# Chromium's third-party credits from the CEF distribution root
+# (<cef>/Release/<framework>); Xcode copies them into Contents/Resources.
+cp -f "$(dirname "$(dirname "${CEF_FRAMEWORK_DIR}")")/CREDITS.html" "${OUT_DIR}/LICENSES.chromium.html"
+
 # "converter" itself is NOT handled here — it's populated directly by
 # EO_CORE_OUTPUT_DIR (set to "<this staging root>/converter" at configure time),
 # via each converter library's own copy_artifacts_to_folder() call.
