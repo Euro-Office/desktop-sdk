@@ -218,6 +218,9 @@ public:
 	void SendTouchEvent(int id, int type, float x, float y, float pressure, int modifiers);
 	void SendKeyEvent(int type, int key, int modifiers, const std::wstring& character);
 	void ImeCommitText(const std::wstring& text);
+	void ImeSetComposition(const std::wstring& text, int cursor);
+	void ImeCancelComposition();
+	void ImeFinishComposingText();
 
 protected:
 	int m_nId;
