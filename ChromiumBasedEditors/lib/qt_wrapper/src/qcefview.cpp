@@ -1108,14 +1108,21 @@ void QCefGLWidget::SetFrame(const QImage& image)
 
 void QCefGLWidget::paintGL()
 {
-	if (m_frame.isNull())
-		return;
-
 	QColor background = Qt::white;
 	if (QCefView* view = qobject_cast<QCefView*>(parentWidget()))
 		background = QColor(view->backgroundR, view->backgroundG, view->backgroundB);
 
 	QPainter painter(this);
+
+	// Until CEF delivers its first frame (a new editor tab while the editor
+	// loads) fill with the background. Painting nothing leaves the overlay
+	// transparent, and in the translucent main window (custom title bar) the
+	// desktop shows through between the title bar and the status bar.
+	if (m_frame.isNull()) {
+		painter.fillRect(rect(), background);
+		return;
+	}
+
 	DrawCefFrame(painter, m_frame, size(), devicePixelRatioF(), background);
 }
 
@@ -1157,10 +1164,15 @@ void QCefView::FlushDirtyWaylandViews()
 
 void QCefView::paintEvent(QPaintEvent* event)
 {
-	if (m_isWayland && !m_imageBuffer.isNull()) {
+	if (m_isWayland) {
+		// Backdrop behind the GL overlay; see QCefGLWidget::paintGL for why
+		// it must stay opaque before the first frame too.
 		QPainter painter(this);
-		DrawCefFrame(painter, m_imageBuffer, size(), devicePixelRatioF(),
-			QColor(backgroundR, backgroundG, backgroundB));
+		QColor background(backgroundR, backgroundG, backgroundB);
+		if (m_imageBuffer.isNull())
+			painter.fillRect(rect(), background);
+		else
+			DrawCefFrame(painter, m_imageBuffer, size(), devicePixelRatioF(), background);
 		return;
 	}
 
