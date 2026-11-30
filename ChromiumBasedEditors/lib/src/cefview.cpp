@@ -2726,13 +2726,15 @@ public:
 		// Nextcloud's "Open locally" navigates to nc://open/<user>@<host>/<path>?token=...
 		// That link is for the Nextcloud desktop client, so hand it to the system
 		// like any other external link instead of letting the navigation fail.
+		// Only such links of the page itself (not of a frame in it) go out; other
+		// nc:// links are dropped.
 		if (0 == sUrl.find(L"nc://"))
 		{
 			NSEditorApi::CAscCefMenuEventListener* pListener = NULL;
 			if (NULL != m_pParent && NULL != m_pParent->GetAppManager())
 				pListener = m_pParent->GetAppManager()->GetEventListener();
 
-			if (pListener)
+			if (pListener && frame && frame->IsMain() && NSUrlScheme::IsNextcloudOpenLink(sUrl))
 			{
 				NSEditorApi::CAscOnOpenExternalLink* pData = new NSEditorApi::CAscOnOpenExternalLink();
 				pData->put_Id(m_pParent->GetId());
