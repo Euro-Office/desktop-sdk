@@ -87,6 +87,13 @@ add_core_gtest(
     GTEST_MAIN
 )
 
+# Which links OnBeforeBrowse cancels; header only, no CEF needed
+add_core_gtest(
+    NAME    ascdocumentscore_urlscheme_test
+    SOURCES ${CMAKE_CURRENT_LIST_DIR}/urlscheme_test.cpp
+    GTEST_MAIN
+)
+
 # Which requests get a cloud's Authorization header; needs neither CEF nor core
 add_core_gtest(
     NAME    ascdocumentscore_portalauthorization_test
