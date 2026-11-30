@@ -19,6 +19,7 @@ HEADERS += \
     $$PWD/include/qcefview.h \
     $$PWD/include/qcefview_media.h \
     $$PWD/src/qmediaposter.h \
+    $$PWD/src/posterframe.h \
     $$PWD/include/qascprinter.h \
 	$$PWD/qrenderer/include/qrenderer.h \
     $$PWD/include/qexternalmessageloop.h \
@@ -31,6 +32,7 @@ SOURCES += \
     $$PWD/src/qcefview.cpp \
     $$PWD/src/qcefview_media.cpp \
     $$PWD/src/qmediaposter.cpp \
+    $$PWD/src/posterframe.cpp \
     $$PWD/src/qascprinter.cpp \
 	$$PWD/qrenderer/src/qrenderer.cpp \
     $$PWD/src/qexternalmessageloop.cpp \
