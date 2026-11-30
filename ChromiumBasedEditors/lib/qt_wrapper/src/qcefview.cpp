@@ -492,9 +492,6 @@ bool QCefView::event(QEvent* e)
 // browser on X11.
 bool QCefView::ForwardTouchEvent(QTouchEvent* event)
 {
-	// cef_touch_event_type_t values (include/internal/cef_types.h)
-	enum { TET_RELEASED = 0, TET_PRESSED = 1, TET_MOVED = 2, TET_CANCELLED = 3 };
-
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 	// Touchpads keep their usual mouse and wheel behavior.
 	if (event->device() && event->device()->type() != QInputDevice::DeviceType::TouchScreen)
@@ -511,66 +508,60 @@ bool QCefView::ForwardTouchEvent(QTouchEvent* event)
 		return true;
 	}
 
-	if (event->type() == QEvent::TouchBegin)
-	{
-		// Points of an earlier sequence that never ended would make CEF
-		// ignore the new one.
-		CancelTouchPoints();
-		// A touch focuses the view like a click (accepted touch events never
-		// become mouse presses); focusInEvent then focuses CEF.
-		if (!hasFocus())
-			setFocus(Qt::MouseFocusReason);
-	}
+	const bool isBegin = event->type() == QEvent::TouchBegin;
+	// A touch focuses the view like a click (accepted touch events never
+	// become mouse presses); focusInEvent then focuses CEF.
+	if (isBegin && !hasFocus())
+		setFocus(Qt::MouseFocusReason);
 
 	// Same physical pixel coordinates as the mouse events (see mousePressEvent).
 	const double scale = devicePixelRatio();
-	const int modifiers = GetCefModifiers(event->modifiers(), Qt::NoButton);
+	std::vector<CTouchTracker::Point> points;
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 	for (const QEventPoint& point : event->points())
 	{
 		const QPointF pos = point.position() * scale;
-		int type;
+		CTouchTracker::PointState state;
 		switch (point.state())
 		{
-		case QEventPoint::Pressed:  type = TET_PRESSED; break;
-		case QEventPoint::Updated:  type = TET_MOVED; break;
-		case QEventPoint::Released: type = TET_RELEASED; break;
-		default: continue; // stationary: nothing to tell CEF
+		case QEventPoint::Pressed:  state = CTouchTracker::PointPressed; break;
+		case QEventPoint::Updated:  state = CTouchTracker::PointMoved; break;
+		case QEventPoint::Released: state = CTouchTracker::PointReleased; break;
+		default: state = CTouchTracker::PointStationary; break;
 		}
 #else
 	for (const QTouchEvent::TouchPoint& point : event->touchPoints())
 	{
 		const QPointF pos = point.pos() * scale;
-		int type;
+		CTouchTracker::PointState state;
 		switch (point.state())
 		{
-		case Qt::TouchPointPressed:  type = TET_PRESSED; break;
-		case Qt::TouchPointMoved:    type = TET_MOVED; break;
-		case Qt::TouchPointReleased: type = TET_RELEASED; break;
-		default: continue;
+		case Qt::TouchPointPressed:  state = CTouchTracker::PointPressed; break;
+		case Qt::TouchPointMoved:    state = CTouchTracker::PointMoved; break;
+		case Qt::TouchPointReleased: state = CTouchTracker::PointReleased; break;
+		default: state = CTouchTracker::PointStationary; break;
 		}
 #endif
-		const int id = point.id();
-		if (type == TET_RELEASED)
-			m_touchPoints.remove(id);
-		else
-			m_touchPoints.insert(id, pos);
-		m_pCefView->SendTouchEvent(id, type, (float)pos.x(), (float)pos.y(), (float)point.pressure(), modifiers);
+		points.push_back({point.id(), state, (float)pos.x(), (float)pos.y(), (float)point.pressure()});
 	}
 
+	SendTouchEvents(m_touchTracker.Update(points, isBegin), GetCefModifiers(event->modifiers(), Qt::NoButton));
 	event->accept();
 	return true;
 }
 
 void QCefView::CancelTouchPoints()
 {
-	if (m_pCefView)
-	{
-		for (auto it = m_touchPoints.constBegin(); it != m_touchPoints.constEnd(); ++it)
-			m_pCefView->SendTouchEvent(it.key(), 3 /* TET_CANCELLED */, (float)it.value().x(), (float)it.value().y(), 0, 0);
-	}
-	m_touchPoints.clear();
+	SendTouchEvents(m_touchTracker.Cancel(), 0);
+}
+
+void QCefView::SendTouchEvents(const std::vector<CTouchTracker::Event>& events, int modifiers)
+{
+	if (!m_pCefView)
+		return;
+	for (const CTouchTracker::Event& e : events)
+		m_pCefView->SendTouchEvent(e.id, e.type, e.x, e.y, e.pressure, e.type == CTouchTracker::Cancelled ? 0 : modifiers);
 }
 
 // Chromium requests the on-screen keyboard after a tap or left click on a text

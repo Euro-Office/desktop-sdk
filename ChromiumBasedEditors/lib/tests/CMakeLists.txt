@@ -83,6 +83,15 @@ target_include_directories(ascdocumentscore_posterframe_test PRIVATE
 # add the linked libraries' directories, Qt's included, to the RPATH.
 set_target_properties(ascdocumentscore_posterframe_test PROPERTIES BUILD_WITH_INSTALL_RPATH OFF)
 
+# Header-only helper of the Qt wrapper's Wayland touch forwarding
+add_core_gtest(
+    NAME    ascdocumentscore_touchtracker_test
+    SOURCES ${CMAKE_CURRENT_LIST_DIR}/touchtracker_test.cpp
+    GTEST_MAIN
+)
+target_include_directories(ascdocumentscore_touchtracker_test PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/../qt_wrapper/src)
+
 # The character the Wayland key forwarding in qt_wrapper/src/qcefview.cpp types.
 # Has its own main(), which starts a QGuiApplication.
 add_core_gtest(
