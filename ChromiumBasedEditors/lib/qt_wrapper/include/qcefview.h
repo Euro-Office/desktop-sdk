@@ -42,8 +42,6 @@
 #include <QWheelEvent>
 #include <QKeyEvent>
 #include <QTouchEvent>
-#include <QHash>
-#include <QPointF>
 #include <QAtomicInt>
 #include <QList>
 #include <QOpenGLWidget>
@@ -51,6 +49,7 @@
 
 #include "./../../include/cefview.h"
 #include "./../../include/applicationmanager.h"
+#include "./../src/touchtracker.h"
 
 class QCefViewProps;
 
@@ -193,11 +192,11 @@ protected:
 	QPoint m_lastClickPos;
 	int m_clickCount = 0;
 
-	// Wayland: touch points CEF currently knows as pressed, by Qt point id, at
-	// their last position in CEF coordinates (see ForwardTouchEvent).
-	QHash<int, QPointF> m_touchPoints;
+	// Wayland: touch points CEF currently knows as pressed (see ForwardTouchEvent)
+	CTouchTracker m_touchTracker;
 	bool ForwardTouchEvent(QTouchEvent* event);
 	void CancelTouchPoints();
+	void SendTouchEvents(const std::vector<CTouchTracker::Event>& events, int modifiers);
 
 	// Wayland: GL presenter overlaying this view (see QCefGLWidget). null on
 	// other platforms and until Init() runs.
