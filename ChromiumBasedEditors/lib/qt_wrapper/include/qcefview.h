@@ -201,6 +201,7 @@ protected:
 	// Wayland: whether CEF has an input method composition (preedit) in
 	// progress (see inputMethodEvent).
 	bool m_imeComposing = false;
+	void FinishImeComposition();
 
 	// Wayland: GL presenter overlaying this view (see QCefGLWidget). null on
 	// other platforms and until Init() runs.
