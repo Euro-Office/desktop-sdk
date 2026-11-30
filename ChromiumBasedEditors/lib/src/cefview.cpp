@@ -1977,6 +1977,37 @@ private:
 	IMPLEMENT_REFCOUNTING(CAscPortalAuthRequestHandler);
 };
 
+// Whether the browser can load the URL itself. Links to other schemes (app
+// protocols like msteams: or zoommtg:) would end in Chromium's
+// ERR_UNKNOWN_URL_SCHEME page, which replaces the current page.
+static bool IsBrowserNavigableUrl(const std::wstring& sUrl)
+{
+	std::wstring::size_type nColon = sUrl.find(L':');
+	if (std::wstring::npos == nColon || nColon < 2) // no scheme, or a drive letter
+		return true;
+
+	std::wstring sScheme = sUrl.substr(0, nColon);
+	for (wchar_t& c : sScheme)
+	{
+		if (c >= L'A' && c <= L'Z')
+			c = c - L'A' + L'a';
+		else if (!((c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'+' || c == L'-' || c == L'.'))
+			return true; // not a scheme, leave it to the browser
+	}
+
+	static const wchar_t* arSchemes[] = {
+		L"http", L"https", L"file", L"data", L"blob", L"filesystem", L"about", L"javascript",
+		L"view-source", L"devtools", L"chrome", L"chrome-error", L"chrome-untrusted", L"chrome-extension",
+		L"ascdesktop", L"onlyoffice", L"onlyoffice-proxy"
+	};
+	for (const wchar_t* sKnown : arSchemes)
+	{
+		if (sScheme == sKnown)
+			return true;
+	}
+	return false;
+}
+
 class CAscClientHandler : public client::ClientHandler, public CCookieFoundCallback, public client::ClientHandler::Delegate, public CefDialogHandler, public CefRenderHandler
 {
 public:
@@ -2734,6 +2765,10 @@ public:
 			}
 			return true;
 		}
+
+		// A link to a scheme nobody here handles: cancel it so the current page stays
+		if (!IsBrowserNavigableUrl(sUrl))
+			return true;
 
 		if (m_pParent->m_pInternal->m_bIsSSO)
 		{
