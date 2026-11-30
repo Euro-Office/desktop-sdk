@@ -261,9 +261,15 @@ void QCefView::mousePressEvent(QMouseEvent *event) {
 		m_lastClickPos = pos;
 
 		// A click ends the composition in progress, as in Qt's own text
-		// widgets: the input method commits it (see inputMethodEvent).
+		// widgets: the input method commits it (see inputMethodEvent). Qt's
+		// own Wayland input method support (QT_IM_MODULE unset or "wayland")
+		// only passes the request on and sends nothing back, so CEF would
+		// keep composing while the click moves the caret: finish it here then.
 		if (m_imeComposing)
+		{
 			QGuiApplication::inputMethod()->commit();
+			FinishImeComposition();
+		}
 
 		// EXPERIMENTAL (dsf-1.0-osr): CEF's view-rect is now reported in
 		// physical pixels (device_scale_factor forced to 1.0), so mouse
@@ -482,6 +488,19 @@ bool QCefView::focusNextPrevChild(bool next)
 	return QWidget::focusNextPrevChild(next);
 }
 
+// Keeps a composition still in progress as typed, as Chromium does on blur
+// and mouse press, and drops it from the input method so it is not committed
+// again (see inputMethodEvent). Nothing to do once the input method has
+// committed or cleared it.
+void QCefView::FinishImeComposition()
+{
+	if (!m_imeComposing || !m_pCefView)
+		return;
+	m_imeComposing = false;
+	m_pCefView->ImeFinishComposingText();
+	QGuiApplication::inputMethod()->reset();
+}
+
 void QCefView::focusOutEvent(QFocusEvent* e)
 {
 	// On Wayland, keyboard events are forwarded to CEF manually (see
@@ -499,14 +518,7 @@ void QCefView::focusOutEvent(QFocusEvent* e)
 	if (!m_isWayland)
 		return;
 	if (m_pCefView) {
-		// Keep the composition in progress as typed, as Chromium does on
-		// blur, and drop it from the input method so it is not committed
-		// again (see inputMethodEvent).
-		if (m_imeComposing) {
-			m_imeComposing = false;
-			m_pCefView->ImeFinishComposingText();
-			QGuiApplication::inputMethod()->reset();
-		}
+		FinishImeComposition();
 		m_pCefView->focus(false);
 	}
 }
