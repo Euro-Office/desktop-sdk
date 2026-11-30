@@ -195,6 +195,7 @@ protected:
 	// Wayland: whether CEF has an input method composition (preedit) in
 	// progress (see inputMethodEvent).
 	bool m_imeComposing = false;
+	void FinishImeComposition();
 
 	// Wayland: touch points CEF currently knows as pressed (see ForwardTouchEvent)
 	CTouchTracker m_touchTracker;
