@@ -52,3 +52,39 @@ TEST(UrlScheme, NoSchemeIsLeftToTheBrowser)
     EXPECT_TRUE(NSUrlScheme::IsBrowserNavigable(L":x"));
     EXPECT_TRUE(NSUrlScheme::IsBrowserNavigable(L"a b:c"));
 }
+
+// Links of Nextcloud's "Open locally" go to the Nextcloud desktop client
+// (OnBeforeBrowse); only those of the form Nextcloud builds.
+TEST(UrlScheme, NextcloudOpenLinks)
+{
+    EXPECT_TRUE(NSUrlScheme::IsNextcloudOpenLink(L"nc://open/test@nextcloud.local/foobar.txt?token=foobar"));
+    EXPECT_TRUE(NSUrlScheme::IsNextcloudOpenLink(L"nc://open/alice@cloud.example.com:8443/Documents/Q3%20report.docx?token=AbC123"));
+    EXPECT_TRUE(NSUrlScheme::IsNextcloudOpenLink(L"nc://open/a.b_c-d~e@cloud.example.com/x.docx?token=t&x=1"));
+}
+
+TEST(UrlScheme, OtherNextcloudLinksAreNotOpened)
+{
+    EXPECT_FALSE(NSUrlScheme::IsNextcloudOpenLink(L"nc://open/"));
+    EXPECT_FALSE(NSUrlScheme::IsNextcloudOpenLink(L"nc://login/server:https://cloud.example.com"));
+    EXPECT_FALSE(NSUrlScheme::IsNextcloudOpenLink(L"NC://open/a@b/c?token=t"));
+    EXPECT_FALSE(NSUrlScheme::IsNextcloudOpenLink(L"https://cloud.example.com/nc://open/a@b/c"));
+}
+
+// The link reaches a shell on Linux: quotes, spaces and shell syntax are refused
+TEST(UrlScheme, NextcloudLinksWithOtherCharactersAreNotOpened)
+{
+    const wchar_t* arBad[] = {
+        L"nc://open/a@b/c'$(touch x)'?token=t",
+        L"nc://open/a@b/c\"; id; \"?token=t",
+        L"nc://open/a@b/`id`?token=t",
+        L"nc://open/a@b/c d?token=t",
+        L"nc://open/a@b/c;d?token=t",
+        L"nc://open/a@b/c|d?token=t",
+        L"nc://open/a@b/c\\d?token=t",
+        L"nc://open/a@b/c\nd?token=t",
+        L"nc://open/a@b/c#d?token=t",
+        L"nc://open/a@b/caf\u00e9.docx?token=t",
+    };
+    for (size_t i = 0; i < sizeof(arBad) / sizeof(arBad[0]); ++i)
+        EXPECT_FALSE(NSUrlScheme::IsNextcloudOpenLink(arBad[i])) << "accepted link " << i;
+}
