@@ -528,6 +528,10 @@ namespace NSSystem
 		// (Nextcloud, OneDrive, Dropbox, ...) replace a file with a new one
 		// when they update it, so by the time of saving the descriptor can
 		// point to a file that is no longer at the path: open the current one.
+		// The save then overwrites it, also when the sync client put someone
+		// else's changes there. Intended: sync services usually keep their
+		// version, while saving to the old file lost ours without a trace
+		// (Euro-Office/DesktopEditors#335).
 		virtual bool StartWrite()
 		{
 			if (!IsDescriptorCurrent())

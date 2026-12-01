@@ -725,6 +725,15 @@ namespace NSSystem
 				bRes = (0 != ::CopyFileW(sFile.c_str(), m_sFile.c_str(), 0)) ? true : false;
 #else
 				bRes = NSFile::CFileBinary::Copy(sFile, m_sFile);
+
+				// Copy doesn't check its writes here (full disk, dropped
+				// mount): compare the size
+				if (bRes)
+				{
+					NSFile::CFileBinary oCopied;
+					bRes = oCopied.OpenFile(m_sFile) && (DWORD)oCopied.GetFileSize() == nFileSize;
+					oCopied.CloseFile();
+				}
 #endif
 
 				Lock();
