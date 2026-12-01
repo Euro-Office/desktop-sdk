@@ -204,6 +204,8 @@ public:
 };
 
 #include "tests/shared/browser/client_app_browser.h"
+#include "include/cef_request_context.h"
+#include "../localcacerts.h"
 
 class CAscClientAppBrowser : public client::ClientAppBrowser, public CAppSettings
 {
@@ -294,6 +296,34 @@ public:
 	virtual void OnScheduleMessagePumpWork(int64_t delay) OVERRIDE
 	{
 		client::ClientAppBrowser::OnScheduleMessagePumpWork(delay);
+	}
+
+	virtual void OnContextInitialized() OVERRIDE
+	{
+		client::ClientAppBrowser::OnContextInitialized();
+
+#if defined(_LINUX) && !defined(_MAC)
+		// Trust the CAs added to the system trust store (see localcacerts.h).
+		// Set on every start, so removed certificates stop being trusted.
+		CefRefPtr<CefRequestContext> context = CefRequestContext::GetGlobalContext();
+		const char* name = "certificates.ca_certificates";
+		if (context && context->CanSetPreference(name))
+		{
+			std::vector<std::string> certs = NSLocalCaCerts::Read();
+			CefRefPtr<CefValue> value;
+			if (!certs.empty())
+			{
+				CefRefPtr<CefListValue> list = CefListValue::Create();
+				for (size_t i = 0; i < certs.size(); ++i)
+					list->SetString(i, certs[i]);
+				value = CefValue::Create();
+				value->SetList(list);
+			}
+			// An empty value resets the preference to its default
+			CefString error;
+			context->SetPreference(name, value, error);
+		}
+#endif
 	}
 
 public:
