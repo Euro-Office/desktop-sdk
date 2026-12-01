@@ -37,6 +37,7 @@
 #include <QTimer>
 #include <set>
 #include <QInputMethodEvent>
+#include <QInputMethod>
 #include <QClipboard>
 #include <QMimeData>
 #include <QJsonDocument>
@@ -447,6 +448,119 @@ QVariant QCefView::inputMethodQuery(Qt::InputMethodQuery query) const {
 	if (query == Qt::ImEnabled)
 		return true;
 	return QWidget::inputMethodQuery(query);
+}
+
+bool QCefView::event(QEvent* e)
+{
+	switch (e->type())
+	{
+	case QEvent::TouchBegin:
+	case QEvent::TouchUpdate:
+	case QEvent::TouchEnd:
+	case QEvent::TouchCancel:
+		if (m_isWayland && m_pCefView && ForwardTouchEvent(static_cast<QTouchEvent*>(e)))
+			return true;
+		break;
+	default:
+		break;
+	}
+	return QWidget::event(e);
+}
+
+// Touch screen input on Wayland. Left alone, Qt turns it into mouse events,
+// so the page only ever sees a mouse: the editors then have no touch mode, and
+// a long press, which they answer with the context menu only for touch
+// pointers, does nothing (issue #372). Sent as touch, Chromium recognizes the
+// gestures itself (tap, long press, scroll, pinch), as it does for a windowed
+// browser on X11.
+bool QCefView::ForwardTouchEvent(QTouchEvent* event)
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+	// Touchpads keep their usual mouse and wheel behavior.
+	if (event->device() && event->device()->type() != QInputDevice::DeviceType::TouchScreen)
+		return false;
+#else
+	if (event->device() && event->device()->type() != QTouchDevice::TouchScreen)
+		return false;
+#endif
+
+	if (event->type() == QEvent::TouchCancel)
+	{
+		CancelTouchPoints();
+		event->accept();
+		return true;
+	}
+
+	const bool isBegin = event->type() == QEvent::TouchBegin;
+	// A touch focuses the view like a click (accepted touch events never
+	// become mouse presses); focusInEvent then focuses CEF.
+	if (isBegin && !hasFocus())
+		setFocus(Qt::MouseFocusReason);
+
+	// Same physical pixel coordinates as the mouse events (see mousePressEvent).
+	const double scale = devicePixelRatio();
+	std::vector<CTouchTracker::Point> points;
+
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+	for (const QEventPoint& point : event->points())
+	{
+		const QPointF pos = point.position() * scale;
+		CTouchTracker::PointState state;
+		switch (point.state())
+		{
+		case QEventPoint::Pressed:  state = CTouchTracker::PointPressed; break;
+		case QEventPoint::Updated:  state = CTouchTracker::PointMoved; break;
+		case QEventPoint::Released: state = CTouchTracker::PointReleased; break;
+		default: state = CTouchTracker::PointStationary; break;
+		}
+#else
+	for (const QTouchEvent::TouchPoint& point : event->touchPoints())
+	{
+		const QPointF pos = point.pos() * scale;
+		CTouchTracker::PointState state;
+		switch (point.state())
+		{
+		case Qt::TouchPointPressed:  state = CTouchTracker::PointPressed; break;
+		case Qt::TouchPointMoved:    state = CTouchTracker::PointMoved; break;
+		case Qt::TouchPointReleased: state = CTouchTracker::PointReleased; break;
+		default: state = CTouchTracker::PointStationary; break;
+		}
+#endif
+		points.push_back({point.id(), state, (float)pos.x(), (float)pos.y(), (float)point.pressure()});
+	}
+
+	SendTouchEvents(m_touchTracker.Update(points, isBegin), GetCefModifiers(event->modifiers(), Qt::NoButton));
+	event->accept();
+	return true;
+}
+
+void QCefView::CancelTouchPoints()
+{
+	SendTouchEvents(m_touchTracker.Cancel(), 0);
+}
+
+void QCefView::SendTouchEvents(const std::vector<CTouchTracker::Event>& events, int modifiers)
+{
+	if (!m_pCefView)
+		return;
+	for (const CTouchTracker::Event& e : events)
+		m_pCefView->SendTouchEvent(e.id, e.type, e.x, e.y, e.pressure, e.type == CTouchTracker::Cancelled ? 0 : modifiers);
+}
+
+// Chromium requests the on-screen keyboard after a tap or left click on a text
+// field (the editors keep a hidden one focused while a document is edited),
+// and asks to hide it when the field is gone. Qt's own text widgets request it
+// on click the same way; without this the keyboard never appears in documents
+// while it does in Qt dialogs (issue #370). The compositor decides whether to
+// show it: KWin, for instance, only does after touch or pen input by default.
+void QCefView::OnVirtualKeyboardRequested(bool show)
+{
+	if (!m_isWayland || !hasFocus())
+		return;
+	if (show)
+		QGuiApplication::inputMethod()->show();
+	else
+		QGuiApplication::inputMethod()->hide();
 }
 
 // focus
@@ -1193,6 +1307,9 @@ void QCefView::Init()
 		setMouseTracking(true);
 		setFocusPolicy(Qt::StrongFocus);
 		setAttribute(Qt::WA_InputMethodEnabled, true);
+		// Without this Qt turns touch into mouse events, so pages never see
+		// touch input (see ForwardTouchEvent).
+		setAttribute(Qt::WA_AcceptTouchEvents, true);
 
 		// GL overlay that presents the CEF OSR buffer (see QCefGLWidget). It
 		// fully covers this view and is mouse-transparent, so QCefView keeps

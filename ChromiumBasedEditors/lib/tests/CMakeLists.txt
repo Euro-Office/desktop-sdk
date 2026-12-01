@@ -57,6 +57,15 @@ add_core_gtest(
 target_include_directories(ascdocumentscore_cefframefit_test PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/../qt_wrapper/src)
 
+# Header-only helper of the Qt wrapper's Wayland touch forwarding
+add_core_gtest(
+    NAME    ascdocumentscore_touchtracker_test
+    SOURCES ${CMAKE_CURRENT_LIST_DIR}/touchtracker_test.cpp
+    GTEST_MAIN
+)
+target_include_directories(ascdocumentscore_touchtracker_test PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/../qt_wrapper/src)
+
 # The character the Wayland key forwarding in qt_wrapper/src/qcefview.cpp types.
 # Has its own main(), which starts a QGuiApplication.
 add_core_gtest(
