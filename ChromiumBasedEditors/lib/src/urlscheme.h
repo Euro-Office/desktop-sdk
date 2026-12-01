@@ -47,8 +47,12 @@ namespace NSUrlScheme
 	// Whether the URL is a link of Nextcloud's "Open locally" for the Nextcloud
 	// desktop client, nc://open/<user>@<host>/<path>?token=<token> (see
 	// apps/files/src/actions/openLocallyAction.ts in nextcloud/server), made
-	// only of the characters such links use. The link goes to the system, and
-	// so to a shell (xdg-open) on Linux: anything else must not.
+	// only of the characters such links use. The path is encoded with
+	// encodeURIComponent, which keeps ! ' ( ) * as they are, and the user ID
+	// isn't encoded at all and may contain '. The link goes to the system, and
+	// so to a shell on Linux (xdg-open "<url>" in desktop-apps' Utils::openUrl):
+	// these characters are plain text in double quotes, anything else must not
+	// get through.
 	inline bool IsNextcloudOpenLink(const std::wstring& sUrl)
 	{
 		static const std::wstring sPrefix = L"nc://open/";
@@ -65,6 +69,7 @@ namespace NSUrlScheme
 				{
 				case L'-': case L'.': case L'_': case L'~': case L'/': case L'?':
 				case L'=': case L'&': case L'%': case L':': case L'@':
+				case L'!': case L'\'': case L'(': case L')': case L'*':
 					bAllowed = true;
 					break;
 				default:
