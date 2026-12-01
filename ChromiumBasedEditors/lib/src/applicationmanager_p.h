@@ -686,14 +686,14 @@ namespace NSSystem
 				pMemoryBuffer = new BYTE[nFileSize];
 			}
 
-			bool bRes = true;
-
-			m_pLocker->StartWrite();
+			// SeekFile fails on Linux for a file that doesn't exist yet;
+			// WriteFile creates it
+			bool bRes = m_pLocker->StartWrite();
 			m_pLocker->SeekFile(0);
 
 			DWORD dwRead = 0;
 			DWORD dwWrite = 0;
-			while (nNeedWrite > 0)
+			while (bRes && nNeedWrite > 0)
 			{
 				if (nNeedWrite < nChunkSize)
 					nChunkSize = nNeedWrite;
@@ -713,8 +713,13 @@ namespace NSSystem
 			oFile.CloseFile();
 			RELEASEARRAYOBJECTS(pMemoryBuffer);
 
-			m_pLocker->SeekFile(nFileSize);
-			m_pLocker->Truncate(nFileSize);
+			// The GIO locker on GVfs shares only puts the new file in place
+			// here, so this can fail too
+			if (bRes)
+			{
+				m_pLocker->SeekFile(nFileSize);
+				bRes = m_pLocker->Truncate(nFileSize);
+			}
 
 			if (!bRes)
 			{

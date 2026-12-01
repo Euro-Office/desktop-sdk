@@ -710,6 +710,7 @@ namespace NSSystem
 		char* m_pFileUri;
 		GOutputStream* m_pOutputStream;
 		bool m_bIsReplace;
+		bool m_bWriteFailed;
 
 	public:
 		CFileLockerGIO(const std::wstring& file) : CFileLocker(file)
@@ -718,6 +719,7 @@ namespace NSSystem
 			m_pFileUri = NULL;
 			m_pOutputStream = NULL;
 			m_bIsReplace = false;
+			m_bWriteFailed = false;
 		}
 		virtual ~CFileLockerGIO()
 		{
@@ -788,7 +790,11 @@ namespace NSSystem
 
 			if (m_pFile)
 			{
-				if (m_pOutputStream)
+				// a replace stream still open here belongs to a save that
+				// didn't finish: keep the original file
+				if (m_pOutputStream && m_bIsReplace)
+					CloseReplaceStream(false);
+				else if (m_pOutputStream)
 				{
 					GError* err = NULL;
 					g_output_stream_close(m_pOutputStream, NULL, &err);
@@ -855,10 +861,10 @@ namespace NSSystem
 				}
 				else
 				{
-					// closing the stream of g_file_replace puts the new file in place
-					bResult = g_output_stream_close(m_pOutputStream, NULL, NULL);
-					g_object_unref(m_pOutputStream);
-					m_pOutputStream = NULL;
+					// Put the new file in place only if all of it was written
+					bool bComplete = !m_bWriteFailed &&
+									 g_seekable_tell((GSeekable*)m_pOutputStream) == (goffset)dwPosition;
+					bResult = CloseReplaceStream(bComplete);
 				}
 			}
 			return bResult;
@@ -866,6 +872,7 @@ namespace NSSystem
 
 		virtual bool StartWrite()
 		{
+			m_bWriteFailed = false;
 			if (!m_pOutputStream && m_bIsReplace)
 			{
 				GError* err = NULL;
@@ -896,8 +903,39 @@ namespace NSSystem
 				if (err)
 					g_error_free (err);
 			}
+			if (!bResult)
+				m_bWriteFailed = true;
 			return bResult;
 		}
+
+	private:
+		// Closes the stream of g_file_replace. Only a close that succeeds puts
+		// the new file in place, and on GVfs shares it does all the work there
+		// (on SMB: delete the original, rename the new file over it), so it can
+		// fail. Closing with a cancelled GCancellable drops the new file and
+		// keeps the original. Returns whether the new file is in place.
+		bool CloseReplaceStream(bool bKeep)
+		{
+			GCancellable* pCancellable = NULL;
+			if (!bKeep)
+			{
+				pCancellable = g_cancellable_new();
+				g_cancellable_cancel(pCancellable);
+			}
+
+			GError* err = NULL;
+			bool bResult = g_output_stream_close(m_pOutputStream, pCancellable, &err) && !err;
+			if (err)
+				g_error_free(err);
+			if (pCancellable)
+				g_object_unref(pCancellable);
+
+			g_object_unref(m_pOutputStream);
+			m_pOutputStream = NULL;
+			return bKeep && bResult;
+		}
+
+	public:
 
 		static bool IsUseLockFile()
 		{
