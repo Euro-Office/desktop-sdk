@@ -60,6 +60,10 @@ TEST(UrlScheme, NextcloudOpenLinks)
     EXPECT_TRUE(NSUrlScheme::IsNextcloudOpenLink(L"nc://open/test@nextcloud.local/foobar.txt?token=foobar"));
     EXPECT_TRUE(NSUrlScheme::IsNextcloudOpenLink(L"nc://open/alice@cloud.example.com:8443/Documents/Q3%20report.docx?token=AbC123"));
     EXPECT_TRUE(NSUrlScheme::IsNextcloudOpenLink(L"nc://open/a.b_c-d~e@cloud.example.com/x.docx?token=t&x=1"));
+    // encodeURIComponent keeps ! ' ( ) *, and user IDs may contain '
+    EXPECT_TRUE(NSUrlScheme::IsNextcloudOpenLink(L"nc://open/alice@cloud.example.com/Documents/Q3%20report%20(1).docx?token=AbC123"));
+    EXPECT_TRUE(NSUrlScheme::IsNextcloudOpenLink(L"nc://open/o'brien@cloud.example.com/Documents/a.docx?token=AbC123"));
+    EXPECT_TRUE(NSUrlScheme::IsNextcloudOpenLink(L"nc://open/alice@cloud.example.com/Wow!%20it's%20*done*.docx?token=t"));
 }
 
 TEST(UrlScheme, OtherNextcloudLinksAreNotOpened)
@@ -76,6 +80,8 @@ TEST(UrlScheme, NextcloudLinksWithOtherCharactersAreNotOpened)
     const wchar_t* arBad[] = {
         L"nc://open/a@b/c'$(touch x)'?token=t",
         L"nc://open/a@b/c\"; id; \"?token=t",
+        L"nc://open/a@b/c\"$(id)\"?token=t",
+        L"nc://open/a@b/c$HOME?token=t",
         L"nc://open/a@b/`id`?token=t",
         L"nc://open/a@b/c d?token=t",
         L"nc://open/a@b/c;d?token=t",
