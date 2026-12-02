@@ -33,6 +33,11 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+/*
+ * SPDX-FileCopyrightText: Euro-Office contributors
+ * Modified by Euro-Office contributors, see MODIFICATIONS.txt
+ */
+
 #ifndef FILELOCKER_H
 #define FILELOCKER_H
 
@@ -53,6 +58,8 @@ namespace NSSystem
 	class CLockFileTemp
 	{
 	private:
+		// Shown by LibreOffice as "locked by"; not part of the ownership check (see IsEqual)
+		std::string m_full_name;
 		std::string m_user;
 		std::string m_host;
 		std::string m_date;
@@ -67,7 +74,8 @@ namespace NSSystem
 		CLockFileTemp& operator=(const CLockFileTemp& file);
 
 	public:
-		void Generate();
+		// sFullName: display name of the user; if empty, the login name is used
+		void Generate(const std::wstring& sFullName = L"");
 		void Save(int type = 0);
 		void Load();
 		bool IsEqual(const CLockFileTemp& lock);
@@ -80,11 +88,12 @@ namespace NSSystem
 	public:
 		std::wstring m_sFile;
 		std::wstring m_sLockFilePath;
+		std::wstring m_sUserFullName;
 
-		CFileLocker(const std::wstring& file);
+		CFileLocker(const std::wstring& file, const std::wstring& fullName = L"");
 		virtual ~CFileLocker();
 
-		static CLockFileTemp CheckLockFilePath(const std::wstring& file, const int& flags = 0);
+		static CLockFileTemp CheckLockFilePath(const std::wstring& file, const int& flags = 0, const std::wstring& fullName = L"");
 		virtual void DeleteLockFile();
 
 		virtual bool Lock()   = 0;
@@ -98,7 +107,7 @@ namespace NSSystem
 		virtual bool IsEmpty();
 
 		static LockType IsLocked(const std::wstring& file);
-		static CFileLocker* Create(const std::wstring& file);
+		static CFileLocker* Create(const std::wstring& file, const std::wstring& fullName = L"");
 
 		static bool IsHandled(const std::wstring& file);
 

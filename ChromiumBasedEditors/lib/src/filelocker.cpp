@@ -33,6 +33,11 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+/*
+ * SPDX-FileCopyrightText: Euro-Office contributors
+ * Modified by Euro-Office contributors, see MODIFICATIONS.txt
+ */
+
 #include "./filelocker.h"
 #include <set>
 #include <chrono>
@@ -75,6 +80,27 @@
 
 namespace NSSystem
 {
+	// LibreOffice escapes ',', ';' and '\' in lock file fields with a '\'
+	static void EscapeLockField(std::string& field)
+	{
+		// backslash first, so the ones added below aren't doubled
+		NSStringUtils::string_replaceA(field, "\\", "\\\\");
+		NSStringUtils::string_replaceA(field, ",", "\\,");
+		NSStringUtils::string_replaceA(field, ";", "\\;");
+	}
+
+	static std::string::size_type FindLockFieldEnd(const std::string& content, char separator, std::string::size_type pos)
+	{
+		for (; pos < content.length(); ++pos)
+		{
+			if (content[pos] == '\\')
+				++pos;
+			else if (content[pos] == separator)
+				return pos;
+		}
+		return std::string::npos;
+	}
+
 	CLockFileTemp::CLockFileTemp(const std::wstring& file)
 	{
 		m_file = file;
@@ -86,6 +112,7 @@ namespace NSSystem
 	CLockFileTemp::CLockFileTemp(const CLockFileTemp& src)
 	{
 		m_file = src.m_file;
+		m_full_name = src.m_full_name;
 		m_user = src.m_user;
 		m_host = src.m_host;
 		m_date = src.m_date;
@@ -95,6 +122,7 @@ namespace NSSystem
 	CLockFileTemp& CLockFileTemp::operator=(const CLockFileTemp& src)
 	{
 		m_file = src.m_file;
+		m_full_name = src.m_full_name;
 		m_user = src.m_user;
 		m_host = src.m_host;
 		m_date = src.m_date;
@@ -102,7 +130,7 @@ namespace NSSystem
 		return *this;
 	}
 
-	void CLockFileTemp::Generate()
+	void CLockFileTemp::Generate(const std::wstring& sFullName)
 	{
 		if (true)
 		{
@@ -115,6 +143,8 @@ namespace NSSystem
 			m_user = NSSystemUtils::GetEnvVariableA(L"USER");
 #endif
 		}
+
+		m_full_name = sFullName.empty() ? m_user : U_TO_UTF8(sFullName);
 
 		if (true)
 		{
@@ -182,15 +212,16 @@ namespace NSSystem
 #endif
 		}
 
-		NSStringUtils::string_replaceA(m_user, ",", "&#39;");
-		NSStringUtils::string_replaceA(m_host, ",", "&#39;");
-		NSStringUtils::string_replaceA(m_date, ",", "&#39;");
-		NSStringUtils::string_replaceA(m_user_dir, ",", "&#39;");
+		EscapeLockField(m_full_name);
+		EscapeLockField(m_user);
+		EscapeLockField(m_host);
+		EscapeLockField(m_date);
+		EscapeLockField(m_user_dir);
 	}
 
 	void CLockFileTemp::Save(int type)
 	{
-		std::string content = "," + m_user + "," + m_host + "," + m_date + "," + m_user_dir + ";";
+		std::string content = m_full_name + "," + m_user + "," + m_host + "," + m_date + "," + m_user_dir + ";";
 
 		switch (type)
 		{
@@ -249,30 +280,37 @@ namespace NSSystem
 		std::string content;
 		if (NSFile::CFileBinary::ReadAllTextUtf8A(m_file, content))
 		{
-			std::string::size_type pos1 = 1;
+			std::string::size_type pos1 = 0;
 
-			std::string::size_type pos2 = content.find(',', pos1);
+			std::string::size_type pos2 = FindLockFieldEnd(content, ',', pos1);
+			if (std::string::npos != pos2)
+			{
+				m_full_name = content.substr(pos1, pos2 - pos1);
+				pos1 = pos2 + 1;
+			}
+
+			pos2 = FindLockFieldEnd(content, ',', pos1);
 			if (std::string::npos != pos2)
 			{
 				m_user = content.substr(pos1, pos2 - pos1);
 				pos1 = pos2 + 1;
 			}
 
-			pos2 = content.find(',', pos1);
+			pos2 = FindLockFieldEnd(content, ',', pos1);
 			if (std::string::npos != pos2)
 			{
 				m_host = content.substr(pos1, pos2 - pos1);
 				pos1 = pos2 + 1;
 			}
 
-			pos2 = content.find(',', pos1);
+			pos2 = FindLockFieldEnd(content, ',', pos1);
 			if (std::string::npos != pos2)
 			{
 				m_date = content.substr(pos1, pos2 - pos1);
 				pos1 = pos2 + 1;
 			}
 
-			pos2 = content.find(';', pos1);
+			pos2 = FindLockFieldEnd(content, ';', pos1);
 			if (std::string::npos != pos2)
 			{
 				m_user_dir = content.substr(pos1, pos2 - pos1);
@@ -282,6 +320,8 @@ namespace NSSystem
 
 	bool CLockFileTemp::IsEqual(const CLockFileTemp& lock)
 	{
+		// m_full_name is left out on purpose: renaming yourself in the app
+		// must not turn your own lock into someone else's
 		if (m_user != lock.m_user)
 			return false;
 
@@ -347,7 +387,7 @@ namespace NSSystem
 		HANDLE m_nDescriptor;
 
 	public:
-		CFileLockerWin(const std::wstring& file) : CFileLocker(file)
+		CFileLockerWin(const std::wstring& file, const std::wstring& fullName = L"") : CFileLocker(file, fullName)
 		{
 			m_nDescriptor = INVALID_HANDLE_VALUE;
 		}
@@ -361,7 +401,7 @@ namespace NSSystem
 			CLockFileTemp lockFile(L"");
 			if (IsUseLockFile())
 			{
-				lockFile = CheckLockFilePath(m_sFile);
+				lockFile = CheckLockFilePath(m_sFile, 0, m_sUserFullName);
 				if (lockFile.GetPath().empty())
 					return false;
 			}
@@ -491,7 +531,7 @@ namespace NSSystem
 		int m_nDescriptor;
 
 	public:
-		CFileLockerEmpty(const std::wstring& file) : CFileLocker(file)
+		CFileLockerEmpty(const std::wstring& file, const std::wstring& fullName = L"") : CFileLocker(file, fullName)
 		{
 			m_nDescriptor = -1;
 		}
@@ -505,7 +545,7 @@ namespace NSSystem
 			CLockFileTemp lockFile(L"");
 			if (IsUseLockFile())
 			{
-				lockFile = CheckLockFilePath(m_sFile);
+				lockFile = CheckLockFilePath(m_sFile, 0, m_sUserFullName);
 				if (lockFile.GetPath().empty())
 					return false;
 			}
@@ -601,7 +641,7 @@ namespace NSSystem
 	class CFileLockerFCNTL : public CFileLockerEmpty
 	{
 	public:
-		CFileLockerFCNTL(const std::wstring& file) : CFileLockerEmpty(file)
+		CFileLockerFCNTL(const std::wstring& file, const std::wstring& fullName = L"") : CFileLockerEmpty(file, fullName)
 		{
 		}
 		virtual ~CFileLockerFCNTL()
@@ -614,7 +654,7 @@ namespace NSSystem
 			CLockFileTemp lockFile(L"");
 			if (IsUseLockFile())
 			{
-				lockFile = CheckLockFilePath(m_sFile);
+				lockFile = CheckLockFilePath(m_sFile, 0, m_sUserFullName);
 				if (lockFile.GetPath().empty())
 					return false;
 			}
@@ -732,7 +772,7 @@ namespace NSSystem
 		bool m_bIsReplace;
 
 	public:
-		CFileLockerGIO(const std::wstring& file) : CFileLocker(file)
+		CFileLockerGIO(const std::wstring& file, const std::wstring& fullName = L"") : CFileLocker(file, fullName)
 		{
 			m_pFile = NULL;
 			m_pFileUri = NULL;
@@ -749,7 +789,7 @@ namespace NSSystem
 			CLockFileTemp lockFile(L"");
 			if (IsUseLockFile())
 			{
-				lockFile = CheckLockFilePath(m_sFile, 1);
+				lockFile = CheckLockFilePath(m_sFile, 1, m_sUserFullName);
 				if (lockFile.GetPath().empty())
 					return false;
 			}
@@ -980,20 +1020,20 @@ namespace NSSystem
 		return lockType;
 	}
 
-	CFileLocker* CFileLocker::Create(const std::wstring& file)
+	CFileLocker* CFileLocker::Create(const std::wstring& file, const std::wstring& fullName)
 	{
 	#ifdef _WIN32
-		return new NSSystem::CFileLockerWin(file);
+		return new NSSystem::CFileLockerWin(file, fullName);
 	#endif
 
 	#ifdef _LINUX
 	#ifndef _MAC
 		if (IsLocalFile(file))
-			return new NSSystem::CFileLockerFCNTL(file);
+			return new NSSystem::CFileLockerFCNTL(file, fullName);
 		else
-			return new NSSystem::CFileLockerGIO(file);
+			return new NSSystem::CFileLockerGIO(file, fullName);
 	#else
-		return new NSSystem::CFileLockerFCNTL(file);
+		return new NSSystem::CFileLockerFCNTL(file, fullName);
 	#endif
     #endif
 
@@ -1001,16 +1041,17 @@ namespace NSSystem
 		return NULL;
 	}
 
-	CFileLocker::CFileLocker(const std::wstring& file)
+	CFileLocker::CFileLocker(const std::wstring& file, const std::wstring& fullName)
 	{
 		m_sFile = file;
 		m_sLockFilePath = L"";
+		m_sUserFullName = fullName;
 	}
 	CFileLocker::~CFileLocker()
 	{
 	}
 
-	CLockFileTemp CFileLocker::CheckLockFilePath(const std::wstring& file, const int& flags)
+	CLockFileTemp CFileLocker::CheckLockFilePath(const std::wstring& file, const int& flags, const std::wstring& fullName)
 	{
 		std::wstring sDirectory = NSFile::GetDirectoryName(file);
 		std::wstring sFilename = NSFile::GetFileName(file);
@@ -1051,7 +1092,7 @@ namespace NSSystem
 		std::wstring sLockFile = sDirectory + L"/.~lock." + sFilename + L"#";
 
 		CLockFileTemp tempCur(sLockFile);
-		tempCur.Generate();
+		tempCur.Generate(fullName);
 
 		if (NSFile::CFileBinary::Exists(sLockFile))
 		{
