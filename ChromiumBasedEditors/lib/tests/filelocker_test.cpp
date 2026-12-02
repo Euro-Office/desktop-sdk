@@ -44,6 +44,13 @@ protected:
         return m_dir + L"/.~lock.report.docx#";
     }
 
+    std::string lockFileContent() const
+    {
+        std::string content;
+        NSFile::CFileBinary::ReadAllTextUtf8A(lockFile(), content);
+        return content;
+    }
+
     std::wstring m_dir;
     std::wstring m_file;
 };
@@ -70,13 +77,65 @@ TEST_F(FileLockerTest, LockFileUsesTheLibreOfficeFormat)
     std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file));
     ASSERT_TRUE(locker->Lock());
 
-    // ",user,host,dd.mm.yyyy hh:mm,user dir;"
+    // "full name,user,host,dd.mm.yyyy hh:mm,user dir;". Without a name from
+    // the caller the full name is the login name.
     std::string content;
     ASSERT_TRUE(NSFile::CFileBinary::ReadAllTextUtf8A(lockFile(), content));
     ASSERT_FALSE(content.empty());
-    EXPECT_EQ(content.front(), ',');
     EXPECT_EQ(content.back(), ';');
     EXPECT_EQ(std::count(content.begin(), content.end(), ','), 4);
+
+    const std::string::size_type comma1 = content.find(',');
+    const std::string::size_type comma2 = content.find(',', comma1 + 1);
+    EXPECT_EQ(content.substr(0, comma1), content.substr(comma1 + 1, comma2 - comma1 - 1)) << content;
+}
+
+TEST_F(FileLockerTest, LockFileStartsWithTheGivenFullName)
+{
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file, L"Jane Doe"));
+    ASSERT_TRUE(locker->Lock());
+
+    const std::string content = lockFileContent();
+    EXPECT_EQ(content.rfind("Jane Doe,", 0), 0u) << content;
+    EXPECT_EQ(std::count(content.begin(), content.end(), ','), 4) << content;
+    EXPECT_EQ(content.back(), ';');
+}
+
+TEST_F(FileLockerTest, NonAsciiFullNameIsWrittenAsUtf8)
+{
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file, L"J\u00FCrgen M\u00FCller"));
+    ASSERT_TRUE(locker->Lock());
+
+    EXPECT_EQ(lockFileContent().rfind("J\xC3\xBCrgen M\xC3\xBCller,", 0), 0u) << lockFileContent();
+}
+
+TEST_F(FileLockerTest, CommaInFullNameDoesNotAddAField)
+{
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file, L"Doe, Jane"));
+    ASSERT_TRUE(locker->Lock());
+
+    const std::string content = lockFileContent();
+    EXPECT_EQ(std::count(content.begin(), content.end(), ','), 4) << content;
+}
+
+TEST_F(FileLockerTest, OwnLockFileWithAnotherFullNameDoesNotCountAsLocked)
+{
+    // A lock file left by this user under an earlier name, e.g. before they
+    // renamed themselves in the app's settings
+    std::string staleLock;
+    {
+        std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file, L"Old Name"));
+        ASSERT_TRUE(locker->Lock());
+        staleLock = lockFileContent();
+        ASSERT_TRUE(locker->Unlock());
+    }
+    ASSERT_TRUE(NSFile::CFileBinary::SaveToFile(lockFile(), UTF8_TO_U(staleLock)));
+
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file), NSSystem::LockType::ltNone);
+
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file, L"New Name"));
+    ASSERT_TRUE(locker->Lock());
+    EXPECT_EQ(lockFileContent().rfind("New Name,", 0), 0u) << lockFileContent();
 }
 
 TEST_F(FileLockerTest, OwnLockFileDoesNotCountAsLocked)
@@ -103,6 +162,18 @@ TEST_F(FileLockerTest, LockFileOfAnotherUserLocksTheFile)
     EXPECT_FALSE(locker->Lock());
     // the other user's lock file stays
     EXPECT_TRUE(NSFile::CFileBinary::Exists(lockFile()));
+}
+
+TEST_F(FileLockerTest, LibreOfficeLockFileWithFullNameLocksTheFile)
+{
+    ASSERT_TRUE(NSFile::CFileBinary::SaveToFile(lockFile(),
+        L"Jane Doe,jdoe,other-host,01.01.2026 10:00,/home/jdoe/.config/libreoffice/4;"));
+
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file), NSSystem::LockType::ltLocked);
+
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file, L"Me"));
+    EXPECT_FALSE(locker->Lock());
+    EXPECT_EQ(lockFileContent().rfind("Jane Doe,", 0), 0u);
 }
 
 TEST_F(FileLockerTest, ReadOnlyFileIsReportedAsReadOnly)

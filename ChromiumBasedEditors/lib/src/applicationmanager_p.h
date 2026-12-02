@@ -611,13 +611,14 @@ namespace NSSystem
 		CFileLocker* m_pLocker;
 
 	public:
-		CLocalFileLocker(const std::wstring& sFile)
+		// sFullName goes into the lock file as the "locked by" name; empty means the login name
+		CLocalFileLocker(const std::wstring& sFile, const std::wstring& sFullName = L"")
 		{
 			if (sFile.empty())
 				return;
 
 			m_sFile = sFile;
-			m_pLocker = CFileLocker::Create(sFile);
+			m_pLocker = CFileLocker::Create(sFile, sFullName);
 
 			Lock();
 		}
