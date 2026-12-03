@@ -1,3 +1,8 @@
+/*
+ * SPDX-FileCopyrightText: Euro-Office contributors
+ * Modified by Euro-Office contributors, see MODIFICATIONS.txt
+ */
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { OpenRouterProvider } from "../index";
 import { openrouterInfo } from "../info";
