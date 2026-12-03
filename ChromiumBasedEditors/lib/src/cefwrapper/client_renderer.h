@@ -33,6 +33,11 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+/*
+ * SPDX-FileCopyrightText: Euro-Office contributors
+ * Modified by Euro-Office contributors, see MODIFICATIONS.txt
+ */
+
 #ifndef CEF_ASC_CLIENT_RENDERER_H_
 #define CEF_ASC_CLIENT_RENDERER_H_
 
