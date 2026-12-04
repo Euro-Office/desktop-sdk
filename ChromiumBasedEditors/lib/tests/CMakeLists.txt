@@ -35,6 +35,17 @@ if(UNIX AND NOT APPLE)
     )
     target_include_directories(ascdocumentscore_filelocker_test PRIVATE ${GTK_INCLUDE_DIRS})
     target_compile_definitions(ascdocumentscore_filelocker_test PRIVATE _LINUX LINUX)
+
+    # The GIO locker for files on GVfs shares. The suite includes filelocker.cpp
+    # itself, as the class is local to it, and overrides GIO functions (dlsym).
+    add_core_gtest(
+        NAME    ascdocumentscore_filelockergio_test
+        SOURCES ${CMAKE_CURRENT_LIST_DIR}/filelockergio_test.cpp
+        LIBS    kernel ${GTK_LIBRARIES} ${CMAKE_DL_LIBS}
+        GTEST_MAIN
+    )
+    target_include_directories(ascdocumentscore_filelockergio_test PRIVATE ${GTK_INCLUDE_DIRS})
+    target_compile_definitions(ascdocumentscore_filelockergio_test PRIVATE _LINUX LINUX)
 endif()
 
 # The key and certificate files are in data/certificate
