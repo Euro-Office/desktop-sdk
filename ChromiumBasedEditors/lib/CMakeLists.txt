@@ -610,7 +610,10 @@ elseif(LINUX)
     )
     # Extra Linux dependencies defined in ascdocumentscore_helper.pro
     target_link_libraries(editors_helper PRIVATE 
-        graphics kernel kernel_network UnicodeConverter cef
+        graphics kernel kernel_network UnicodeConverter
+        # libcef must be a direct dependency loaded before libc: its localtime
+        # interceptor finds libc via dlsym(RTLD_NEXT) and deadlocks otherwise.
+        "-Wl,--push-state,--no-as-needed" cef "-Wl,--pop-state"
     )
 elseif(APPLE)
     target_link_options(editors_helper PRIVATE
