@@ -390,7 +390,7 @@ public:
 		case AVS_OFFICESTUDIO_FILE_CROSSPLATFORM_PDF:
 		case AVS_OFFICESTUDIO_FILE_CROSSPLATFORM_PDFA:
 		{
-			((CPdfFile*)m_pReader)->SetCMapFolder(m_sCMapFolder);
+			((CPdfFile*)m_pReader)->SetCMapFile(m_sCMapFolder + L"/cmap.bin");
 
 			// CHANGES
 			if (!sChangesFile.empty())
@@ -1694,6 +1694,8 @@ public:
 				arFormats.push_back(AVS_OFFICESTUDIO_FILE_SPREADSHEET_XLTM);
 				arFormats.push_back(AVS_OFFICESTUDIO_FILE_SPREADSHEET_OTS);
 				arFormats.push_back(AVS_OFFICESTUDIO_FILE_SPREADSHEET_CSV);
+				//arFormats.push_back(AVS_OFFICESTUDIO_FILE_SPREADSHEET_TSV);
+				//arFormats.push_back(AVS_OFFICESTUDIO_FILE_SPREADSHEET_SCSV);
 			}
 
 			arFormats.push_back(AVS_OFFICESTUDIO_FILE_CROSSPLATFORM_PDF);
