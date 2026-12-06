@@ -1,5 +1,5 @@
 {
-    "tests": ["*_test.cpp"],
+    "tests": ["*_test.cpp", "*.test.ts", "*.test.tsx"],
     "ignore": [
         "ChromiumBasedEditors/lib/src/cef/*",
         "ChromiumBasedEditors/lib/src/cef_103/*",
