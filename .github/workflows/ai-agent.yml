@@ -45,5 +45,10 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Check that deploy matches the sources
+        run: |
+          git add --intent-to-add -- deploy
+          git diff --exit-code --stat -- deploy
+
       - name: Unit tests
         run: npx vitest run
