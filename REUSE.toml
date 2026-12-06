@@ -24,3 +24,14 @@ path = [
 ]
 SPDX-FileCopyrightText = "Ascensio System SIA"
 SPDX-License-Identifier = "AGPL-3.0-only"
+
+# ai-agent plugin build output (npm run build: vite + scripts/build.js) from src/, bundles npm
+# packages under their own licences (package-lock.json); CI checks it matches a fresh build
+[[annotations]]
+path = [
+    "ChromiumBasedEditors/plugins/ai-agent/deploy/**/*.js",
+    "ChromiumBasedEditors/plugins/ai-agent/deploy/**/*.css",
+]
+precedence = "override"
+SPDX-FileCopyrightText = ["Ascensio System SIA", "Euro-Office contributors"]
+SPDX-License-Identifier = "AGPL-3.0-only"
