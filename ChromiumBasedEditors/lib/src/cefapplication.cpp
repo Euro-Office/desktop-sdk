@@ -557,7 +557,7 @@ int CApplicationCEF::Init_CEF(CAscApplicationManager* pManager, int argc, char* 
 
 		std::wstring strBase = sUserPlugins + L"/v1";
 		if (NSDirectory::Exists(strBase))
-			NSFile::CFileBinary::Remove(strBase);
+			NSDirectory::DeleteDirectory(strBase);
 
 		if (!NSDirectory::Exists(strBase))
 			NSDirectory::CopyDirectory(sSystemPlugins + L"/v1", strBase);
