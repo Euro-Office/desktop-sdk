@@ -33,6 +33,10 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+/*
+ * SPDX-FileCopyrightText: Euro-Office contributors
+ * Modified by Euro-Office contributors, see MODIFICATIONS.txt
+ */
 #ifndef APPLICATION_PLUGINS_H
 #define APPLICATION_PLUGINS_H
 
@@ -40,6 +44,7 @@
 #include "../../../../core/OfficeUtils/src/OfficeUtils.h"
 #include "../../../../core/DesktopEditor/common/StringBuilder.h"
 #include "./utils.h"
+#include "./pluginstore.h"
 #include <sstream>
 
 //#include "./plugins_resources.h"
@@ -276,7 +281,9 @@ public:
 
 	bool InstallPluginFromStore(const std::wstring& name)
 	{
-		std::wstring sPackageUrl = L"https://github.com/ONLYOFFICE/onlyoffice.github.io/releases/latest/download/" + name + L".plugin";
+		std::wstring sPackageUrl = NSPluginStore::GetReleasePackageUrl(name);
+		if (sPackageUrl.empty())
+			return false;
 
 		std::wstring sTmpFile = NSDirectory::GetTempPath() + L"/temp_asc_plugin.plugin";
 		if (NSFile::CFileBinary::Exists(sTmpFile))
