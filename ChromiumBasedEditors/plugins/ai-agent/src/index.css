@@ -2,6 +2,7 @@
 @import "tw-animate-css";
 
 @import "./styles/themes.css";
+@source not "../deploy";
 
 :root {
   font-family: Arial, "Segoe UI", system-ui, Avenir, Helvetica, sans-serif;
