@@ -214,14 +214,16 @@ public:
 
 	CefRefPtr<CefV8Value> GetAsV8Value(const std::wstring& rawPortal, const std::wstring& frameUrl) const
 	{
-		std::wstring portal = NormalizePortal(rawPortal);
-
-		if (!portal.empty())
+		if (!rawPortal.empty())
 		{
+			std::vector<std::string> arUrls;
 			for (const auto& pi : m_portals)
+				arUrls.push_back(U_TO_UTF8(pi.url));
+
+			int nFound = NSCloudPortals::FindPortal(U_TO_UTF8(rawPortal), arUrls);
+			if (nFound >= 0)
 			{
-				if (pi.url.find(portal) == std::wstring::npos)
-					continue;
+				const PortalInfo& pi = m_portals[nFound];
 
 				CefRefPtr<CefV8Value> arr = CefV8Value::CreateArray((int)pi.keys.size());
 				int idx = 0;
@@ -284,18 +286,6 @@ public:
 	}
 
 private:
-	static std::wstring NormalizePortal(const std::wstring& rawPortal)
-	{
-		std::wstring result = rawPortal;
-		std::wstring::size_type pos = result.find(L"://");
-		if (pos != std::wstring::npos)
-			result = result.substr(pos + 3);
-		pos = result.rfind(L"/");
-		if (pos != std::wstring::npos)
-			result = result.substr(0, pos);
-		return result;
-	}
-
 	std::vector<PortalInfo> m_portals;
 };
 
