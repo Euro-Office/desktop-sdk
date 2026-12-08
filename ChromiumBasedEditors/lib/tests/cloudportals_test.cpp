@@ -46,3 +46,38 @@ TEST(CloudPortalsXml, ValuesRoundTrip)
 	EXPECT_EQ(oPortals[0].GetAttribute(L"url"), sUrl);
 	EXPECT_EQ(oPortals[0].GetNodes(L"key").size(), 1u);
 }
+
+TEST(CloudPortalsMatch, PortalAndItsPages)
+{
+	const std::string PORTAL = "https://Cloud.example.com/nc";
+	EXPECT_TRUE(NSCloudPortals::IsOnPortal("https://cloud.example.com/nc", PORTAL));
+	EXPECT_TRUE(NSCloudPortals::IsOnPortal("https://cloud.example.com/nc/", PORTAL));
+	EXPECT_TRUE(NSCloudPortals::IsOnPortal("https://cloud.example.com/nc/index.php/apps/files?dir=/", PORTAL));
+	EXPECT_TRUE(NSCloudPortals::IsOnPortal("https://cloud.example.com/nc#top", PORTAL));
+}
+
+TEST(CloudPortalsMatch, OtherAddressesAreNotThePortal)
+{
+	const std::string PORTAL = "https://cloud.example.com/nc";
+	EXPECT_FALSE(NSCloudPortals::IsOnPortal("https://cloud.example.com/nc2", PORTAL));
+	EXPECT_FALSE(NSCloudPortals::IsOnPortal("https://cloud.example.com/", PORTAL));
+	EXPECT_FALSE(NSCloudPortals::IsOnPortal("https://cloud.example.com.example.org/nc", PORTAL));
+	EXPECT_FALSE(NSCloudPortals::IsOnPortal("https://example.com/nc", PORTAL));
+	EXPECT_FALSE(NSCloudPortals::IsOnPortal("http://cloud.example.com/nc", PORTAL));
+	EXPECT_FALSE(NSCloudPortals::IsOnPortal("https://other.example/?u=https://cloud.example.com/nc", PORTAL));
+	EXPECT_FALSE(NSCloudPortals::IsOnPortal("cloud.example.com", PORTAL));
+	EXPECT_FALSE(NSCloudPortals::IsOnPortal("", PORTAL));
+	EXPECT_FALSE(NSCloudPortals::IsOnPortal("https://cloud.example.com/nc", ""));
+}
+
+TEST(CloudPortalsMatch, FindsTheMostSpecificPortal)
+{
+	const std::vector<std::string> PORTALS = {"https://x.example", "https://x.example/nc", "https://y.example"};
+	EXPECT_EQ(NSCloudPortals::FindPortal("https://x.example/nc/apps/files", PORTALS), 1);
+	EXPECT_EQ(NSCloudPortals::FindPortal("https://x.example/nc2", PORTALS), 0);
+	EXPECT_EQ(NSCloudPortals::FindPortal("https://y.example/", PORTALS), 2);
+	EXPECT_EQ(NSCloudPortals::FindPortal("https://z.example/", PORTALS), -1);
+
+	const std::vector<std::string> REVERSED = {"https://x.example/nc", "https://x.example"};
+	EXPECT_EQ(NSCloudPortals::FindPortal("https://x.example/nc/apps/files", REVERSED), 0);
+}
