@@ -43,6 +43,7 @@
 #include "./client_renderer.h"
 
 #include <algorithm>
+#include <cmath>
 #include <sstream>
 #include <string>
 
@@ -5075,6 +5076,12 @@ window.AscDesktopEditor.CallInFrame(\"" +
 			}
 			else if (name == "getCloudKeys")
 			{
+				if (arguments.size() > 1 || (1 == arguments.size() && !arguments[0]->IsString()))
+				{
+					retval = CefV8Value::CreateArray(0);
+					return true;
+				}
+
 				CCloudInfo info;
 
 				std::wstring sKeyFiles = m_sUserPlugins + L"/cloud_info.xml";
@@ -5126,7 +5133,8 @@ window.AscDesktopEditor._onGetCloudsResponse(" + std::to_string(callerFrameId) +
 			{
 				retval = CefV8Value::CreateUndefined();
 
-				if (3 != arguments.size() || !arguments[1]->IsString() || !arguments[2]->IsString())
+				if (3 != arguments.size() || !(arguments[0]->IsInt() || arguments[0]->IsUInt() || arguments[0]->IsDouble()) ||
+					!std::isfinite(arguments[0]->GetDoubleValue()) || !arguments[1]->IsString() || !arguments[2]->IsString())
 					return true;
 
 				int64_t targetFrameId = (int64_t)arguments[0]->GetDoubleValue();
