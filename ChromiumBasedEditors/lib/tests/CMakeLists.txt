@@ -119,3 +119,10 @@ add_core_gtest(
     SOURCES ${CMAKE_CURRENT_LIST_DIR}/pluginstore_test.cpp
     GTEST_MAIN
 )
+
+# Checks of the renderer's cloud methods, header only
+add_core_gtest(
+    NAME    ascdocumentscore_cloudportals_test
+    SOURCES ${CMAKE_CURRENT_LIST_DIR}/cloudportals_test.cpp
+    GTEST_MAIN
+)
