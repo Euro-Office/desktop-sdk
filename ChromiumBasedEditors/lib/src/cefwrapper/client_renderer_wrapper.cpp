@@ -164,10 +164,10 @@ public:
 
 		for (const auto& portal : m_portals)
 		{
-			xml += L"  <portal url=\"" + portal.url + L"\">\n";
+			xml += L"  <portal url=\"" + NSCloudPortals::EncodeXmlAttribute(portal.url) + L"\">\n";
 			for (const auto& key : portal.keys)
 			{
-				xml += L"    <key id=\"" + key.id + L"\" value=\"" + key.value + L"\" />\n";
+				xml += L"    <key id=\"" + NSCloudPortals::EncodeXmlAttribute(key.id) + L"\" value=\"" + NSCloudPortals::EncodeXmlAttribute(key.value) + L"\" />\n";
 			}
 			xml += L"  </portal>\n";
 		}
