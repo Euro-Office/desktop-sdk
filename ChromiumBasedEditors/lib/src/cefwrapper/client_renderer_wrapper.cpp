@@ -5071,7 +5071,7 @@ window.AscDesktopEditor.CallInFrame(\"" +
 				CefRefPtr<CefFrame> callerFrame = CefV8Context::GetCurrentContext()->GetFrame();
 				CefRefPtr<CefFrame> mainFrame = browser->GetMainFrame();
 
-				int64 callerFrameId = callerFrame->GetIdentifier();
+				int64_t callerFrameId = NSCefFrameId::Get(callerFrame);
 
 				std::string sCode = "\
 (function() {\
@@ -5087,13 +5087,13 @@ window.AscDesktopEditor._onGetCloudsResponse(" + std::to_string(callerFrameId) +
 			}
 			else if (name == "_onGetCloudsResponse")
 			{
-				int64 targetFrameId = (int64)arguments[0]->GetDoubleValue();
+				int64_t targetFrameId = (int64_t)arguments[0]->GetDoubleValue();
 				std::string sCallbackId = arguments[1]->GetStringValue().ToString();
 				std::string sJson = arguments[2]->GetStringValue().ToString();
 
 				CefRefPtr<CefBrowser> browser =
 					CefV8Context::GetCurrentContext()->GetBrowser();
-				CefRefPtr<CefFrame> targetFrame = browser->GetFrame(targetFrameId);
+				CefRefPtr<CefFrame> targetFrame = NSCefFrameId::Find(browser, targetFrameId);
 
 				if (targetFrame)
 				{
@@ -5124,13 +5124,14 @@ window.AscDesktopEditor._onGetCloudsResponse(" + std::to_string(callerFrameId) +
 			{
 				CefRefPtr<CefBrowser> browser = CefV8Context::GetCurrentContext()->GetBrowser();
 
-				std::vector<int64> ids;
+				std::vector<CefString> ids;
 				browser->GetFrameIdentifiers(ids);
 
-				for (std::vector<int64>::iterator i = ids.begin(); i != ids.end(); i++)
+				for (const CefString& id : ids)
 				{
-					CefRefPtr<CefFrame> _frame = browser->GetFrame(*i);
-					_frame->ExecuteJavaScript("window.onUpdateClouds && window.onUpdateClouds();", _frame->GetURL(), 0);
+					CefRefPtr<CefFrame> _frame = browser->GetFrameByIdentifier(id);
+					if (_frame)
+						_frame->ExecuteJavaScript("window.onUpdateClouds && window.onUpdateClouds();", _frame->GetURL(), 0);
 				}
 
 				return true;
