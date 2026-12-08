@@ -71,6 +71,7 @@
 #include <boost/filesystem.hpp>
 
 #include "../../tools/tools.h"
+#include "../cloudportals.h"
 
 
 // Callback ids come from our own shims and are placed inside a JS string
@@ -86,6 +87,20 @@ static bool IsSafeCallbackId(const std::string& sId)
 			return false;
 	}
 	return true;
+}
+
+static bool IsStartPageContext()
+{
+	CefRefPtr<CefFrame> frame = CefV8Context::GetCurrentContext()->GetFrame();
+	return frame && NSCloudPortals::IsStartPage(frame->GetURL().ToString(), frame->IsMain());
+}
+
+// getCloudKeys(portal) from a page on that portal, e.g. DocSpace checking its own key ids
+static bool IsOwnPortalKeysRequest(const CefV8ValueList& arguments)
+{
+	CefRefPtr<CefFrame> frame = CefV8Context::GetCurrentContext()->GetFrame();
+	return frame && 1 == arguments.size() && arguments[0]->IsString() &&
+		NSCloudPortals::IsOnPortal(frame->GetURL().ToString(), arguments[0]->GetStringValue().ToString());
 }
 
 class CCloudInfo
@@ -2732,7 +2747,8 @@ window._external_process_callback = {};\n\
 }\n\
 }";
 
-						sCode += "\
+						if (NSCloudPortals::IsStartPage(sUrl, _frame->IsMain()))
+							sCode += "\
 (function() {\
 var _cloudsCallbacks = {};\
 var _cloudsCallbackId = 0;\
@@ -5056,6 +5072,13 @@ window.AscDesktopEditor.CallInFrame(\"" +
 				}
 
 				retval = CefV8Value::CreateInt(nFileType);
+				return true;
+			}
+			else if ((name == "getCloudKeys" || name == "_sendCloudsRequest" || name == "_onGetCloudsResponse" ||
+					  name == "updateClouds" || name == "addCloud") && !IsStartPageContext() &&
+					 !(name == "getCloudKeys" && IsOwnPortalKeysRequest(arguments)))
+			{
+				retval = (name == "getCloudKeys") ? CefV8Value::CreateArray(0) : CefV8Value::CreateUndefined();
 				return true;
 			}
 			else if (name == "getCloudKeys")
