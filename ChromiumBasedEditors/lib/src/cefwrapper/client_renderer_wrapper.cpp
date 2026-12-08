@@ -2260,7 +2260,9 @@ if (main.DisableVersionHistory) main.DisableVersionHistory(); \
 						std::wstring sApiKeyId = CPluginsManager::GetStringValueW(sApiKey, "id");
 						std::wstring sApiKeyValue = CPluginsManager::GetStringValueW(sApiKey, "key");
 
-						if (!sApiKeyId.empty() && !sApiKeyValue.empty())
+						std::string sCallerUrl = CefV8Context::GetCurrentContext()->GetFrame()->GetURL().ToString();
+						if (!sApiKeyId.empty() && !sApiKeyValue.empty() &&
+							NSCloudPortals::IsOnPortal(sCallerUrl, CPluginsManager::GetStringValue(sArg, "domain")))
 						{
 							CCloudInfo info;
 							std::wstring sInfoPath = m_sUserPlugins + L"/cloud_info.xml";
