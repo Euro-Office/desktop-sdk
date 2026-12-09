@@ -60,6 +60,17 @@ add_core_gtest(
 target_include_directories(ascdocumentscore_cefframefit_test PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/../qt_wrapper/src)
 
+# How the Qt wrapper paints CEF's off-screen frames on Wayland
+# (qt_wrapper/src/cefframepaint.cpp), into a QImage
+add_core_gtest(
+    NAME    ascdocumentscore_cefframepaint_test
+    SOURCES ${CMAKE_CURRENT_LIST_DIR}/cefframepaint_test.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/../qt_wrapper/src/cefframepaint.cpp
+    LIBS    Qt${QT_VERSION_MAJOR}::Gui
+    GTEST_MAIN
+)
+set_target_properties(ascdocumentscore_cefframepaint_test PROPERTIES BUILD_WITH_INSTALL_RPATH OFF)
+
 # Header-only helper of the Qt wrapper's Wayland touch forwarding
 add_core_gtest(
     NAME    ascdocumentscore_touchtracker_test
