@@ -39,7 +39,7 @@
  */
 
 #include "./../include/qcefview.h"
-#include "cefframefit.h"
+#include "cefframepaint.h"
 #include "keyeventcharacter.h"
 #include "imecomposition.h"
 #include <cstdio>
@@ -1068,24 +1068,6 @@ void QCefView::SetCursorCustom(const void* buffer, int width, int height, int ho
 	setCursor(cursor);
 }
 
-// Draws a CEF off-screen frame (physical pixels, rendered for
-// (int)(logical size * dpr)) into a widget of the given logical size.
-static void DrawCefFrame(QPainter& painter, const QImage& frame, const QSize& size, qreal dpr, const QColor& background)
-{
-	QRectF source(0, 0, frame.width(), frame.height());
-	QRectF target(0, 0, size.width(), size.height());
-
-	// A frame that fits the widget is stretched over all of it, so no edge
-	// column stays unpainted at fractional scales. During a resize CEF lags
-	// behind by a frame or more; draw that stale frame unscaled and fill the
-	// rest, instead of stretching it to the new size.
-	if (!CefFrameFitsWidget(frame.width(), frame.height(), size.width(), size.height(), dpr)) {
-		painter.fillRect(target, background);
-		target.setSize(QSizeF(frame.width() / dpr, frame.height() / dpr));
-	}
-	painter.drawImage(target, frame, source);
-}
-
 QCefGLWidget::QCefGLWidget(QWidget* parent)
 	: QOpenGLWidget(parent)
 {
@@ -1112,18 +1094,11 @@ void QCefGLWidget::paintGL()
 	if (QCefView* view = qobject_cast<QCefView*>(parentWidget()))
 		background = QColor(view->backgroundR, view->backgroundG, view->backgroundB);
 
+	// Also before CEF delivers its first frame: an overlay that paints nothing
+	// stays transparent, and in the translucent main window (custom title bar)
+	// the desktop shows through between the title bar and the status bar.
 	QPainter painter(this);
-
-	// Until CEF delivers its first frame (a new editor tab while the editor
-	// loads) fill with the background. Painting nothing leaves the overlay
-	// transparent, and in the translucent main window (custom title bar) the
-	// desktop shows through between the title bar and the status bar.
-	if (m_frame.isNull()) {
-		painter.fillRect(rect(), background);
-		return;
-	}
-
-	DrawCefFrame(painter, m_frame, size(), devicePixelRatioF(), background);
+	PaintCefFrame(painter, m_frame, size(), devicePixelRatioF(), background);
 }
 
 void QCefView::OnPaint(const void* buffer, int width, int height)
@@ -1168,11 +1143,8 @@ void QCefView::paintEvent(QPaintEvent* event)
 		// Backdrop behind the GL overlay; see QCefGLWidget::paintGL for why
 		// it must stay opaque before the first frame too.
 		QPainter painter(this);
-		QColor background(backgroundR, backgroundG, backgroundB);
-		if (m_imageBuffer.isNull())
-			painter.fillRect(rect(), background);
-		else
-			DrawCefFrame(painter, m_imageBuffer, size(), devicePixelRatioF(), background);
+		PaintCefFrame(painter, m_imageBuffer, size(), devicePixelRatioF(),
+			QColor(backgroundR, backgroundG, backgroundB));
 		return;
 	}
 
