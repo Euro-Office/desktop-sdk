@@ -61,6 +61,7 @@
 
 #else
 #include <unistd.h>
+#include <fcntl.h>
 #include <pwd.h>
 #include <sys/types.h>
 #include <limits.h>
@@ -219,60 +220,84 @@ namespace NSSystem
 		EscapeLockField(m_user_dir);
 	}
 
-	void CLockFileLibre::Save(int type)
+	namespace
 	{
-		std::string content = m_full_name + "," + m_user + "," + m_host + "," + m_date + "," + m_user_dir + ";";
-
-		switch (type)
+		// Writes a lock file; with LockFileWrite::CreateNew fails if it already exists
+		// (atomically, so two apps can't both create it). Hidden on Windows.
+		bool WriteLockFile(const std::wstring& path, const BYTE* data, size_t size, LockFileAccess access, LockFileWrite mode)
 		{
-		case 0:
-		{
-			NSFile::CFileBinary oFile;
-			if (oFile.CreateFile(m_file))
+			if (LockFileAccess::Gio == access)
 			{
-				oFile.WriteFile((BYTE*)content.c_str(), (DWORD)content.length());
-				oFile.CloseFile();
-			}
-			break;
-		}
-		case 1:
-		{
 #ifdef LOCKER_USE_GIO
-			GError* error = NULL;
-			std::string sFileA = U_TO_UTF8(m_file);
-			GFile* file = g_file_new_for_commandline_arg(sFileA.c_str());
+				std::string sPathA = U_TO_UTF8(path);
+				GFile* file = g_file_new_for_commandline_arg(sPathA.c_str());
 
-			GFileOutputStream* outputStream = g_file_create(file, G_FILE_CREATE_NONE, NULL, &error);
-			if (!outputStream)
-			{
-				g_error_free(error);
+				GError* error = NULL;
+				GFileOutputStream* outputStream = (LockFileWrite::CreateNew == mode)
+					? g_file_create(file, G_FILE_CREATE_NONE, NULL, &error)
+					: g_file_replace(file, NULL, FALSE, G_FILE_CREATE_NONE, NULL, &error);
+				bool result = false;
+				if (outputStream)
+				{
+					gsize bytesWritten = 0;
+					result = g_output_stream_write_all(G_OUTPUT_STREAM(outputStream), data, size, &bytesWritten, NULL, &error);
+					if (!g_output_stream_close(G_OUTPUT_STREAM(outputStream), NULL, NULL))
+						result = false;
+					g_object_unref(outputStream);
+				}
+				if (error)
+					g_error_free(error);
 				g_object_unref(file);
-				return;
-			}
-
-			gsize bytesWritten = 0;
-			gboolean writeResult = g_output_stream_write_all(G_OUTPUT_STREAM(outputStream), content.c_str(), content.length(), &bytesWritten, NULL, &error);
-
-			if (!writeResult)
-			{
-				g_error_free(error);
-			}
-
-			g_output_stream_close(G_OUTPUT_STREAM(outputStream), NULL, NULL);
-			g_object_unref(outputStream);
-			g_object_unref(file);
+				return result;
+#else
+				return false;
 #endif
-			break;
-		}
-		default:
-			break;
-		}
+			}
 
 #ifdef _WIN32
-		DWORD attrs = GetFileAttributesW(m_file.c_str());
-		if (attrs != INVALID_FILE_ATTRIBUTES)
-			SetFileAttributesW(m_file.c_str(), attrs | FILE_ATTRIBUTE_HIDDEN);
+			// Passing FILE_ATTRIBUTE_HIDDEN also lets CREATE_ALWAYS overwrite an existing hidden file
+			// (with normal attributes it fails with ERROR_ACCESS_DENIED)
+			std::wstring sPath = CorrectPathW(path);
+			HANDLE hFile = CreateFileW(sPath.c_str(), GENERIC_WRITE, 0, NULL,
+									   (LockFileWrite::CreateNew == mode) ? CREATE_NEW : CREATE_ALWAYS,
+									   FILE_ATTRIBUTE_HIDDEN, NULL);
+			if (INVALID_HANDLE_VALUE == hFile)
+				return false;
+
+			DWORD dwWritten = 0;
+			bool result = (TRUE == ::WriteFile(hFile, data, (DWORD)size, &dwWritten, NULL)) && (dwWritten == (DWORD)size);
+			CloseHandle(hFile);
+			return result;
+#else
+			std::string sPathA = U_TO_UTF8(path);
+			int flags = O_WRONLY | O_CREAT | ((LockFileWrite::CreateNew == mode) ? O_EXCL : O_TRUNC);
+			int fd = open(sPathA.c_str(), flags, 0666);
+			if (-1 == fd)
+				return false;
+
+			bool result = true;
+			size_t written = 0;
+			while (written < size)
+			{
+				ssize_t n = write(fd, data + written, size - written);
+				if (n <= 0)
+				{
+					result = false;
+					break;
+				}
+				written += (size_t)n;
+			}
+			if (0 != close(fd))
+				result = false;
+			return result;
 #endif
+		}
+	}
+
+	bool CLockFileLibre::Save(LockFileAccess access, LockFileWrite mode)
+	{
+		std::string content = m_full_name + "," + m_user + "," + m_host + "," + m_date + "," + m_user_dir + ";";
+		return WriteLockFile(m_file, (const BYTE*)content.c_str(), content.length(), access, mode);
 	}
 
 	void CLockFileLibre::Load()
@@ -401,7 +426,7 @@ namespace NSSystem
 			CLockFileLibre lockFile(L"");
 			if (IsUseLockFile())
 			{
-				lockFile = CheckLockFilePath(m_sFile, 0, m_sUserFullName);
+				lockFile = CheckLockFilePath(m_sFile, LockFileAccess::Local, m_sUserFullName);
 				if (lockFile.GetPath().empty())
 					return false;
 			}
@@ -423,10 +448,11 @@ namespace NSSystem
 				bResult = false;
 			}
 
-			if (bResult && !lockFile.GetPath().empty())
+			if (bResult && !lockFile.GetPath().empty() && LockFileOwner::SomeoneElse == TakeLockFile(lockFile, LockFileAccess::Local))
 			{
-				m_sLockFilePath = lockFile.GetPath();
-				lockFile.Save();
+				// someone else's lock file appeared after CheckLockFilePath
+				Unlock();
+				return false;
 			}
 			return bResult;
 		}
@@ -545,16 +571,14 @@ namespace NSSystem
 			CLockFileLibre lockFile(L"");
 			if (IsUseLockFile())
 			{
-				lockFile = CheckLockFilePath(m_sFile, 0, m_sUserFullName);
+				lockFile = CheckLockFilePath(m_sFile, LockFileAccess::Local, m_sUserFullName);
 				if (lockFile.GetPath().empty())
 					return false;
 			}
 
-			if (!lockFile.GetPath().empty())
-			{
-				m_sLockFilePath = lockFile.GetPath();
-				lockFile.Save();
-			}
+			// someone else's lock file appeared after CheckLockFilePath
+			if (!lockFile.GetPath().empty() && LockFileOwner::SomeoneElse == TakeLockFile(lockFile, LockFileAccess::Local))
+				return false;
 
 			std::string sFileA = U_TO_UTF8(m_sFile);
 			m_nDescriptor = open(sFileA.c_str(), O_RDWR | O_EXCL);
@@ -654,7 +678,7 @@ namespace NSSystem
 			CLockFileLibre lockFile(L"");
 			if (IsUseLockFile())
 			{
-				lockFile = CheckLockFilePath(m_sFile, 0, m_sUserFullName);
+				lockFile = CheckLockFilePath(m_sFile, LockFileAccess::Local, m_sUserFullName);
 				if (lockFile.GetPath().empty())
 					return false;
 			}
@@ -681,10 +705,11 @@ namespace NSSystem
 			bResult = (0 == fcntl(m_nDescriptor, F_SETLKW, &_lock));
 #endif
 
-			if (bResult && !lockFile.GetPath().empty())
+			if (bResult && !lockFile.GetPath().empty() && LockFileOwner::SomeoneElse == TakeLockFile(lockFile, LockFileAccess::Local))
 			{
-				m_sLockFilePath = lockFile.GetPath();
-				lockFile.Save();
+				// someone else's lock file appeared after CheckLockFilePath
+				Unlock();
+				return false;
 			}
 
 			CHandlesMonitor::Instance().Add(m_sFile);
@@ -789,7 +814,7 @@ namespace NSSystem
 			CLockFileLibre lockFile(L"");
 			if (IsUseLockFile())
 			{
-				lockFile = CheckLockFilePath(m_sFile, 1, m_sUserFullName);
+				lockFile = CheckLockFilePath(m_sFile, LockFileAccess::Gio, m_sUserFullName);
 				if (lockFile.GetPath().empty())
 					return false;
 			}
@@ -822,10 +847,11 @@ namespace NSSystem
 					g_error_free (err);
 			}
 
-			if (bResult && !lockFile.GetPath().empty())
+			if (bResult && !lockFile.GetPath().empty() && LockFileOwner::SomeoneElse == TakeLockFile(lockFile, LockFileAccess::Gio))
 			{
-				m_sLockFilePath = lockFile.GetPath();
-				lockFile.Save(1);
+				// someone else's lock file appeared after CheckLockFilePath
+				Unlock();
+				return false;
 			}
 
 			return  bResult;
@@ -959,7 +985,7 @@ namespace NSSystem
 
 			if (lockType == LockType::ltNone && IsUseLockFile())
 			{
-				CLockFileLibre tmp = CheckLockFilePath(file, 1);
+				CLockFileLibre tmp = CheckLockFilePath(file, LockFileAccess::Gio);
 				if (tmp.GetPath().empty())
 					return LockType::ltLocked;
 			}
@@ -1041,7 +1067,7 @@ namespace NSSystem
 		return NULL;
 	}
 
-	CFileLocker::CFileLocker(const std::wstring& file, const std::wstring& fullName)
+	CFileLocker::CFileLocker(const std::wstring& file, const std::wstring& fullName) : m_oLockRecord(L"")
 	{
 		m_sFile = file;
 		m_sLockFilePath = L"";
@@ -1051,13 +1077,13 @@ namespace NSSystem
 	{
 	}
 
-	CLockFileLibre CFileLocker::CheckLockFilePath(const std::wstring& file, const int& flags, const std::wstring& fullName)
+	CLockFileLibre CFileLocker::CheckLockFilePath(const std::wstring& file, LockFileAccess access, const std::wstring& fullName)
 	{
 		std::wstring sDirectory = NSFile::GetDirectoryName(file);
 		std::wstring sFilename = NSFile::GetFileName(file);
 
 #ifdef LOCKER_USE_GIO
-		if (flags == 1)
+		if (LockFileAccess::Gio == access)
 		{
 			std::string fileA = U_TO_UTF8(file);
 			GFile* file = g_file_new_for_path(fileA.c_str());
@@ -1104,10 +1130,43 @@ namespace NSSystem
 		}
 		return tempCur;
 	}
+	LockFileOwner CFileLocker::TakeLockFile(CLockFileLibre& lockFile, LockFileAccess access)
+	{
+		const std::wstring sPath = lockFile.GetPath();
+
+		if (!lockFile.Save(access, LockFileWrite::CreateNew))
+		{
+			// Couldn't create it, and it isn't there: no lock file can be written here
+			// (e.g. a read-only folder). Lock without one, as before.
+			if (!NSFile::CFileBinary::Exists(sPath))
+				return LockFileOwner::None;
+
+			CLockFileLibre existing(sPath);
+			existing.Load();
+			if (!lockFile.IsEqual(existing))
+				return LockFileOwner::SomeoneElse;
+
+			// Our own old record (e.g. left by a crash): bring it up to date.
+			// If that fails it's still ours, so record it anyway.
+			lockFile.Save(access, LockFileWrite::Replace);
+		}
+
+		m_sLockFilePath = sPath;
+		m_oLockRecord = lockFile;
+		return LockFileOwner::Us;
+	}
+
 	void CFileLocker::DeleteLockFile()
 	{
-		if (!m_sLockFilePath.empty())
-			NSFile::CFileBinary::Remove(m_sLockFilePath);
+		// Only remove the lock file if it's still ours: someone may have taken
+		// over the lock while we had the file open
+		if (!m_sLockFilePath.empty() && NSFile::CFileBinary::Exists(m_sLockFilePath))
+		{
+			CLockFileLibre current(m_sLockFilePath);
+			current.Load();
+			if (m_oLockRecord.IsEqual(current))
+				NSFile::CFileBinary::Remove(m_sLockFilePath);
+		}
 		m_sLockFilePath = L"";
 	}
 
