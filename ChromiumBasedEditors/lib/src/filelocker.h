@@ -55,7 +55,7 @@ namespace NSSystem
 		ltNosafe   = 0x04
 	};
 
-	class CLockFileTemp
+	class CLockFileLibre
 	{
 	private:
 		// Shown by LibreOffice as "locked by"; not part of the ownership check (see IsEqual)
@@ -68,17 +68,17 @@ namespace NSSystem
 		std::wstring m_file;
 
 	public:
-		CLockFileTemp(const std::wstring& file);
-		~CLockFileTemp();
-		CLockFileTemp(const CLockFileTemp& file);
-		CLockFileTemp& operator=(const CLockFileTemp& file);
+		CLockFileLibre(const std::wstring& file);
+		~CLockFileLibre();
+		CLockFileLibre(const CLockFileLibre& file);
+		CLockFileLibre& operator=(const CLockFileLibre& file);
 
 	public:
 		// sFullName: display name of the user; if empty, the login name is used
 		void Generate(const std::wstring& sFullName = L"");
 		void Save(int type = 0);
 		void Load();
-		bool IsEqual(const CLockFileTemp& lock);
+		bool IsEqual(const CLockFileLibre& lock);
 
 		std::wstring GetPath();
 	};
@@ -93,7 +93,7 @@ namespace NSSystem
 		CFileLocker(const std::wstring& file, const std::wstring& fullName = L"");
 		virtual ~CFileLocker();
 
-		static CLockFileTemp CheckLockFilePath(const std::wstring& file, const int& flags = 0, const std::wstring& fullName = L"");
+		static CLockFileLibre CheckLockFilePath(const std::wstring& file, const int& flags = 0, const std::wstring& fullName = L"");
 		virtual void DeleteLockFile();
 
 		virtual bool Lock()   = 0;

@@ -101,15 +101,15 @@ namespace NSSystem
 		return std::string::npos;
 	}
 
-	CLockFileTemp::CLockFileTemp(const std::wstring& file)
+	CLockFileLibre::CLockFileLibre(const std::wstring& file)
 	{
 		m_file = file;
 	}
-	CLockFileTemp::~CLockFileTemp()
+	CLockFileLibre::~CLockFileLibre()
 	{
 	}
 
-	CLockFileTemp::CLockFileTemp(const CLockFileTemp& src)
+	CLockFileLibre::CLockFileLibre(const CLockFileLibre& src)
 	{
 		m_file = src.m_file;
 		m_full_name = src.m_full_name;
@@ -119,7 +119,7 @@ namespace NSSystem
 		m_user_dir = src.m_user_dir;
 	}
 
-	CLockFileTemp& CLockFileTemp::operator=(const CLockFileTemp& src)
+	CLockFileLibre& CLockFileLibre::operator=(const CLockFileLibre& src)
 	{
 		m_file = src.m_file;
 		m_full_name = src.m_full_name;
@@ -130,7 +130,7 @@ namespace NSSystem
 		return *this;
 	}
 
-	void CLockFileTemp::Generate(const std::wstring& sFullName)
+	void CLockFileLibre::Generate(const std::wstring& sFullName)
 	{
 		if (true)
 		{
@@ -219,7 +219,7 @@ namespace NSSystem
 		EscapeLockField(m_user_dir);
 	}
 
-	void CLockFileTemp::Save(int type)
+	void CLockFileLibre::Save(int type)
 	{
 		std::string content = m_full_name + "," + m_user + "," + m_host + "," + m_date + "," + m_user_dir + ";";
 
@@ -275,7 +275,7 @@ namespace NSSystem
 #endif
 	}
 
-	void CLockFileTemp::Load()
+	void CLockFileLibre::Load()
 	{
 		std::string content;
 		if (NSFile::CFileBinary::ReadAllTextUtf8A(m_file, content))
@@ -318,7 +318,7 @@ namespace NSSystem
 		}
 	}
 
-	bool CLockFileTemp::IsEqual(const CLockFileTemp& lock)
+	bool CLockFileLibre::IsEqual(const CLockFileLibre& lock)
 	{
 		// m_full_name is left out on purpose: renaming yourself in the app
 		// must not turn your own lock into someone else's
@@ -334,7 +334,7 @@ namespace NSSystem
 		return true;
 	}
 
-	std::wstring CLockFileTemp::GetPath()
+	std::wstring CLockFileLibre::GetPath()
 	{
 		return m_file;
 	}
@@ -398,7 +398,7 @@ namespace NSSystem
 
 		virtual bool Lock()
 		{
-			CLockFileTemp lockFile(L"");
+			CLockFileLibre lockFile(L"");
 			if (IsUseLockFile())
 			{
 				lockFile = CheckLockFilePath(m_sFile, 0, m_sUserFullName);
@@ -505,7 +505,7 @@ namespace NSSystem
 
 			if (lockType == LockType::ltNone && IsUseLockFile())
 			{
-				CLockFileTemp tmp = CheckLockFilePath(file);
+				CLockFileLibre tmp = CheckLockFilePath(file);
 				if (tmp.GetPath().empty())
 					return LockType::ltLocked;
 			}
@@ -542,7 +542,7 @@ namespace NSSystem
 
 		virtual bool Lock()
 		{
-			CLockFileTemp lockFile(L"");
+			CLockFileLibre lockFile(L"");
 			if (IsUseLockFile())
 			{
 				lockFile = CheckLockFilePath(m_sFile, 0, m_sUserFullName);
@@ -629,7 +629,7 @@ namespace NSSystem
 
 			if (lockType == LockType::ltNone && IsUseLockFile())
 			{
-				CLockFileTemp tmp = CheckLockFilePath(file);
+				CLockFileLibre tmp = CheckLockFilePath(file);
 				if (tmp.GetPath().empty())
 					return LockType::ltLocked;
 			}
@@ -651,7 +651,7 @@ namespace NSSystem
 
 		virtual bool Lock()
 		{
-			CLockFileTemp lockFile(L"");
+			CLockFileLibre lockFile(L"");
 			if (IsUseLockFile())
 			{
 				lockFile = CheckLockFilePath(m_sFile, 0, m_sUserFullName);
@@ -748,7 +748,7 @@ namespace NSSystem
 
 			if (lockType == LockType::ltNone && IsUseLockFile())
 			{
-				CLockFileTemp tmp = CheckLockFilePath(file);
+				CLockFileLibre tmp = CheckLockFilePath(file);
 				if (tmp.GetPath().empty())
 					return LockType::ltLocked;
 			}
@@ -786,7 +786,7 @@ namespace NSSystem
 
 		virtual bool Lock()
 		{
-			CLockFileTemp lockFile(L"");
+			CLockFileLibre lockFile(L"");
 			if (IsUseLockFile())
 			{
 				lockFile = CheckLockFilePath(m_sFile, 1, m_sUserFullName);
@@ -959,7 +959,7 @@ namespace NSSystem
 
 			if (lockType == LockType::ltNone && IsUseLockFile())
 			{
-				CLockFileTemp tmp = CheckLockFilePath(file, 1);
+				CLockFileLibre tmp = CheckLockFilePath(file, 1);
 				if (tmp.GetPath().empty())
 					return LockType::ltLocked;
 			}
@@ -1051,7 +1051,7 @@ namespace NSSystem
 	{
 	}
 
-	CLockFileTemp CFileLocker::CheckLockFilePath(const std::wstring& file, const int& flags, const std::wstring& fullName)
+	CLockFileLibre CFileLocker::CheckLockFilePath(const std::wstring& file, const int& flags, const std::wstring& fullName)
 	{
 		std::wstring sDirectory = NSFile::GetDirectoryName(file);
 		std::wstring sFilename = NSFile::GetFileName(file);
@@ -1091,16 +1091,16 @@ namespace NSSystem
 
 		std::wstring sLockFile = sDirectory + L"/.~lock." + sFilename + L"#";
 
-		CLockFileTemp tempCur(sLockFile);
+		CLockFileLibre tempCur(sLockFile);
 		tempCur.Generate(fullName);
 
 		if (NSFile::CFileBinary::Exists(sLockFile))
 		{
-			CLockFileTemp tempSaved(sLockFile);
+			CLockFileLibre tempSaved(sLockFile);
 			tempSaved.Load();
 
 			if (!tempCur.IsEqual(tempSaved))
-				return CLockFileTemp(L"");
+				return CLockFileLibre(L"");
 		}
 		return tempCur;
 	}
