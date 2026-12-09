@@ -55,6 +55,29 @@ namespace NSSystem
 		ltNosafe   = 0x04
 	};
 
+	// How a lock file is accessed: as a local file, or through GIO (files that
+	// aren't local on Linux, e.g. on a network share opened through GVfs)
+	enum class LockFileAccess
+	{
+		Local = 0,
+		Gio   = 1
+	};
+
+	// What to do when a lock file already exists
+	enum class LockFileWrite
+	{
+		CreateNew,	// fail (atomically) if it exists
+		Replace		// overwrite it
+	};
+
+	// Who holds a lock file
+	enum class LockFileOwner
+	{
+		None,		// nobody: there is no lock file
+		Us,
+		SomeoneElse
+	};
+
 	class CLockFileLibre
 	{
 	private:
@@ -76,7 +99,7 @@ namespace NSSystem
 	public:
 		// sFullName: display name of the user; if empty, the login name is used
 		void Generate(const std::wstring& sFullName = L"");
-		void Save(int type = 0);
+		bool Save(LockFileAccess access = LockFileAccess::Local, LockFileWrite mode = LockFileWrite::Replace);
 		void Load();
 		bool IsEqual(const CLockFileLibre& lock);
 
@@ -90,10 +113,21 @@ namespace NSSystem
 		std::wstring m_sLockFilePath;
 		std::wstring m_sUserFullName;
 
+	protected:
+		// The lock file record we wrote (valid while m_sLockFilePath isn't empty)
+		CLockFileLibre m_oLockRecord;
+
+		// Writes our lock file record, without overwriting someone else's, and returns
+		// who holds the lock file afterwards. Us: written, or our own old one refreshed.
+		// None: no lock file can be written here (e.g. a read-only folder), nothing is
+		// recorded. SomeoneElse: theirs is left as it is.
+		LockFileOwner TakeLockFile(CLockFileLibre& lockFile, LockFileAccess access);
+
+	public:
 		CFileLocker(const std::wstring& file, const std::wstring& fullName = L"");
 		virtual ~CFileLocker();
 
-		static CLockFileLibre CheckLockFilePath(const std::wstring& file, const int& flags = 0, const std::wstring& fullName = L"");
+		static CLockFileLibre CheckLockFilePath(const std::wstring& file, LockFileAccess access = LockFileAccess::Local, const std::wstring& fullName = L"");
 		virtual void DeleteLockFile();
 
 		virtual bool Lock()   = 0;
