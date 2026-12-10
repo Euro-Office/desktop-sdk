@@ -2557,7 +2557,7 @@ window._external_process_callback = {};\n\
 				else
 				{
 					// Парсим json конфиг
-					std::wstring sBaseUrl, sPluginName;
+					std::wstring sBaseUrl;
 					std::wstring sBackupStart = L"backup\":true";
 					std::wstring sBaseUrlStart = L"baseUrl\":\"";
 					std::wstring sBaseUrlEnd = L"\"";
@@ -2582,54 +2582,22 @@ window._external_process_callback = {};\n\
 					else if (pos1 != std::string::npos && pos2 != std::string::npos && pos2 > pos1)
 					{
 						sBaseUrl = sData.substr(pos1 + sBaseUrlStart.length(), pos2 - pos1 - sBaseUrlStart.length());
-
-						auto pos = sBaseUrl.rfind(L"/", sBaseUrl.length() - 2);
-						sPluginName = sBaseUrl.substr(pos);
-						sPluginName.erase(std::remove(sPluginName.begin(), sPluginName.end(), L'/'), sPluginName.end());
-
-						std::wstring sPackageUrl = sBaseUrl + L"/deploy/" + sPluginName + L".plugin";
-						if (0 == sBaseUrl.find(L"https://onlyoffice.github.io"))
-							sPackageUrl = L"https://github.com/ONLYOFFICE/onlyoffice.github.io/releases/latest/download/" + sPluginName + L".plugin";
-						else if (0 == sBaseUrl.find(L"https://onlyoffice-plugins.github.io/onlyoffice.github.io"))
-							sPackageUrl = L"https://github.com/ONLYOFFICE-PLUGINS/onlyoffice.github.io/releases/latest/download/" + sPluginName + L".plugin";
+						std::wstring sPackageUrl = NSPluginStore::GetPackageUrl(sBaseUrl);
 
 						std::wstring sTmpFile = NSFile::CFileBinary::GetTempPath() + L"/temp_asc_plugin.plugin";
 						if (NSFile::CFileBinary::Exists(sTmpFile))
 							NSFile::CFileBinary::Remove(sTmpFile);
 
-						CFileDownloaderWrapper oDownloader(sPackageUrl, sTmpFile);
-						oDownloader.DownloadSync();
+						if (!sPackageUrl.empty())
+						{
+							CFileDownloaderWrapper oDownloader(sPackageUrl, sTmpFile);
+							oDownloader.DownloadSync();
+						}
 
 						if (NSFile::CFileBinary::Exists(sTmpFile))
 						{
 							bResult = oPlugins.AddPlugin(sTmpFile);
 							NSFile::CFileBinary::Remove(sTmpFile);
-						}
-					}
-				}
-
-				// ENGINE can be updated!!!
-				if (true)
-				{
-					std::wstring baseUrl = L"https://onlyoffice.github.io/sdkjs-plugins/v1/";
-					std::vector<std::wstring> arFiles = {L"plugins.js", L"plugins-ui.js", L"plugins.css"};
-					std::wstring userFolder = m_sUserPlugins + L"/v1/";
-
-					for (std::vector<std::wstring>::const_iterator i = arFiles.cbegin(); i != arFiles.cend(); i++)
-					{
-						std::wstring sTmpFile = NSFile::CFileBinary::CreateTempFileWithUniqueName(NSFile::CFileBinary::GetTempPath(), L"IMG");
-						if (NSFile::CFileBinary::Exists(sTmpFile))
-							NSFile::CFileBinary::Remove(sTmpFile);
-
-						CFileDownloaderWrapper oDownloader(baseUrl + *i, sTmpFile);
-						oDownloader.DownloadSync();
-
-						if (NSFile::CFileBinary::Exists(sTmpFile))
-						{
-							std::wstring outFile = userFolder + *i;
-							if (NSFile::CFileBinary::Exists(outFile))
-								NSFile::CFileBinary::Remove(outFile);
-							NSFile::CFileBinary::Copy(sTmpFile, outFile);
 						}
 					}
 				}
