@@ -101,6 +101,9 @@ namespace NSSystem
 
 		// The document's file name, or its GIO display name
 		static std::wstring DocumentName(const std::wstring& document, LockFileAccess access);
+		// The path of the file called name in the document's folder. Through GIO it's
+		// a URI built by GIO, so a '#' or a space in name is escaped.
+		static std::wstring PathNextTo(const std::wstring& document, LockFileAccess access, const std::wstring& name);
 		// The user's login name, the fallback for an empty display name
 		static std::wstring LoginName();
 

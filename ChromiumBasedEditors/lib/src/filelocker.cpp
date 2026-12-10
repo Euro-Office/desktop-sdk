@@ -103,7 +103,7 @@ namespace NSSystem
 	}
 
 	CLockFileLibre::CLockFileLibre(const std::wstring& document, LockFileAccess access, const std::wstring& fullName)
-		: CLockFile(NSFile::GetDirectoryName(document) + L"/.~lock." + DocumentName(document, access) + L"#", access)
+		: CLockFile(PathNextTo(document, access, L".~lock." + DocumentName(document, access) + L"#"), access)
 	{
 		Generate(fullName);
 	}
@@ -258,6 +258,55 @@ namespace NSSystem
 			return result;
 #endif
 		}
+
+		// Checking, reading and removing go through GIO too: for a document that isn't
+		// a file:// URI (e.g. smb://) local file calls can't reach the lock file
+		bool LockFileExists(const std::wstring& path, LockFileAccess access)
+		{
+			if (LockFileAccess::Gio == access)
+			{
+#ifdef LOCKER_USE_GIO
+				GFile* file = g_file_new_for_commandline_arg(U_TO_UTF8(path).c_str());
+				const bool result = g_file_query_exists(file, NULL);
+				g_object_unref(file);
+				return result;
+#endif
+			}
+			return NSFile::CFileBinary::Exists(path);
+		}
+
+		bool ReadLockFile(const std::wstring& path, LockFileAccess access, std::string& content)
+		{
+			if (LockFileAccess::Gio == access)
+			{
+#ifdef LOCKER_USE_GIO
+				GFile* file = g_file_new_for_commandline_arg(U_TO_UTF8(path).c_str());
+				char* data = NULL;
+				gsize size = 0;
+				const bool result = g_file_load_contents(file, NULL, &data, &size, NULL, NULL);
+				if (result)
+					content.assign(data, size);
+				g_free(data);
+				g_object_unref(file);
+				return result;
+#endif
+			}
+			return NSFile::CFileBinary::ReadAllTextUtf8A(path, content);
+		}
+
+		void RemoveLockFile(const std::wstring& path, LockFileAccess access)
+		{
+			if (LockFileAccess::Gio == access)
+			{
+#ifdef LOCKER_USE_GIO
+				GFile* file = g_file_new_for_commandline_arg(U_TO_UTF8(path).c_str());
+				g_file_delete(file, NULL, NULL);
+				g_object_unref(file);
+				return;
+#endif
+			}
+			NSFile::CFileBinary::Remove(path);
+		}
 	}
 
 	CLockFile::CLockFile(const std::wstring& path, LockFileAccess access) : m_sPath(path), m_eAccess(access)
@@ -271,7 +320,7 @@ namespace NSSystem
 
 	bool CLockFile::Exists() const
 	{
-		return NSFile::CFileBinary::Exists(m_sPath);
+		return LockFileExists(m_sPath, m_eAccess);
 	}
 
 	bool CLockFile::Write(LockFileWrite mode)
@@ -286,8 +335,8 @@ namespace NSSystem
 	void CLockFile::Release()
 	{
 		std::string current;
-		if (!m_sWritten.empty() && NSFile::CFileBinary::ReadAllTextUtf8A(m_sPath, current) && current == m_sWritten)
-			NSFile::CFileBinary::Remove(m_sPath);
+		if (!m_sWritten.empty() && ReadLockFile(m_sPath, m_eAccess, current) && current == m_sWritten)
+			RemoveLockFile(m_sPath, m_eAccess);
 		m_sWritten.clear();
 	}
 
@@ -298,7 +347,7 @@ namespace NSSystem
 		{
 #ifdef LOCKER_USE_GIO
 			std::string fileA = U_TO_UTF8(document);
-			GFile* file = g_file_new_for_path(fileA.c_str());
+			GFile* file = g_file_new_for_commandline_arg(fileA.c_str());
 			if (file)
 			{
 				GError* error = NULL;
@@ -329,6 +378,34 @@ namespace NSSystem
 		return sFilename;
 	}
 
+	std::wstring CLockFile::PathNextTo(const std::wstring& document, LockFileAccess access, const std::wstring& name)
+	{
+		if (LockFileAccess::Gio == access)
+		{
+#ifdef LOCKER_USE_GIO
+			std::wstring path;
+			GFile* file = g_file_new_for_commandline_arg(U_TO_UTF8(document).c_str());
+			GFile* parent = g_file_get_parent(file);
+			if (parent)
+			{
+				GFile* child = g_file_get_child_for_display_name(parent, U_TO_UTF8(name).c_str(), NULL);
+				if (child)
+				{
+					char* uri = g_file_get_uri(child);
+					path = UTF8_TO_U(std::string(uri));
+					g_free(uri);
+					g_object_unref(child);
+				}
+				g_object_unref(parent);
+			}
+			g_object_unref(file);
+			if (!path.empty())
+				return path;
+#endif
+		}
+		return NSFile::GetDirectoryName(document) + L"/" + name;
+	}
+
 	std::wstring CLockFile::LoginName()
 	{
 #ifdef _WIN32
@@ -357,7 +434,7 @@ namespace NSSystem
 		m_user_dir.clear();
 
 		std::string content;
-		if (NSFile::CFileBinary::ReadAllTextUtf8A(m_sPath, content))
+		if (ReadLockFile(m_sPath, m_eAccess, content))
 		{
 			std::string::size_type pos1 = 0;
 
