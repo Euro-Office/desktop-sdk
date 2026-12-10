@@ -1144,14 +1144,18 @@ namespace NSSystem
 		char* m_pFileUri;
 		GOutputStream* m_pOutputStream;
 		bool m_bIsReplace;
+		bool m_bUseLockFiles;
 
 	public:
-		CFileLockerGIO(const std::wstring& file, const std::wstring& fullName = L"") : CFileLocker(file, fullName)
+		// useLockFiles: false for a probe that only opens the document (see IsLockedInternal)
+		CFileLockerGIO(const std::wstring& file, const std::wstring& fullName = L"", bool useLockFiles = true)
+			: CFileLocker(file, fullName)
 		{
 			m_pFile = NULL;
 			m_pFileUri = NULL;
 			m_pOutputStream = NULL;
 			m_bIsReplace = false;
+			m_bUseLockFiles = useLockFiles;
 		}
 		~CFileLockerGIO() override
 		{
@@ -1160,7 +1164,7 @@ namespace NSSystem
 
 		bool Lock() override
 		{
-			if (IsUseLockFile())
+			if (IsUseLockFile() && m_bUseLockFiles)
 			{
 				m_pLockFiles.reset(new CDocumentLockFiles(m_sFile, LockFileAccess::Gio, m_sUserFullName));
 				if (m_pLockFiles->IsLockedBySomeoneElse())
@@ -1327,7 +1331,9 @@ namespace NSSystem
 		static LockType IsLockedInternal(const std::wstring& file)
 		{
 			LockType lockType = LockType::ltNone;
-			CFileLockerGIO* pLocker = new CFileLockerGIO(file);
+			// Without lock files: on a document we have open, the probe would take
+			// ours over and delete them again when it's gone
+			CFileLockerGIO* pLocker = new CFileLockerGIO(file, L"", false);
 			if (!pLocker->Lock())
 				lockType = LockType::ltReadOnly;	// ltLocked
 			delete pLocker;
