@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <memory>
 #include <string>
+#include <vector>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -14,6 +15,7 @@
 #include "../src/filelocker.h"
 #include "../../../../core/DesktopEditor/common/File.h"
 #include "../../../../core/DesktopEditor/common/Directory.h"
+#include "../../../../core/DesktopEditor/common/SystemUtils.h"
 
 // File locking for local documents on Linux (src/filelocker.cpp): an fcntl
 // write lock plus a LibreOffice-compatible ".~lock.<name>#" file, which is
@@ -237,6 +239,236 @@ TEST_F(FileLockerTest, ReadOnlyFileIsReportedAsReadOnly)
     EXPECT_EQ(access(fileA.c_str(), W_OK), 0);
 }
 
+// Microsoft Office owner files ("~$<name>"), see CLockFileMs
+
+namespace {
+
+class LockFileMsTest : public FileLockerTest
+{
+protected:
+    std::wstring doc(const std::wstring& name) const
+    {
+        return m_dir + L"/" + name;
+    }
+
+    std::wstring ownerFile(const std::wstring& docName) const
+    {
+        return NSSystem::CLockFileMs(doc(docName)).GetPath();
+    }
+
+    bool write(const std::wstring& docName, const std::wstring& userName,
+               NSSystem::LockFileAccess access = NSSystem::LockFileAccess::Local) const
+    {
+        const std::wstring document = (NSSystem::LockFileAccess::Gio == access) ? L"file://" + doc(docName) : doc(docName);
+        return NSSystem::CLockFileMs(document, access, userName).Write(NSSystem::LockFileWrite::Replace);
+    }
+
+    std::vector<unsigned char> readBytes(const std::wstring& path) const
+    {
+        std::vector<unsigned char> bytes;
+        NSFile::CFileBinary oFile;
+        if (!oFile.OpenFile(path))
+            return bytes;
+        bytes.resize((size_t)oFile.GetFileSize());
+        DWORD dwRead = 0;
+        oFile.ReadFile(bytes.data(), (DWORD)bytes.size(), dwRead);
+        bytes.resize(dwRead);
+        return bytes;
+    }
+
+    void writeBytes(const std::wstring& path, const std::vector<unsigned char>& bytes) const
+    {
+        NSFile::CFileBinary oFile;
+        ASSERT_TRUE(oFile.CreateFile(path));
+        oFile.WriteFile(bytes.data(), (DWORD)bytes.size());
+        oFile.CloseFile();
+    }
+
+    std::wstring roundTrip(const std::wstring& docName, const std::wstring& userName) const
+    {
+        NSSystem::CLockFileMs owner(doc(docName), NSSystem::LockFileAccess::Local, userName);
+        EXPECT_TRUE(owner.Write(NSSystem::LockFileWrite::Replace));
+        std::wstring result;
+        EXPECT_TRUE(owner.ReadUserName(result));
+        return result;
+    }
+};
+
+} // namespace
+
+TEST_F(LockFileMsTest, WordDropsTheStartOfLongerNames)
+{
+    // name without extension: 6 characters - kept, 7 - drop 1, 8 or more - drop 2
+    EXPECT_EQ(ownerFile(L"Report.docx"), doc(L"~$Report.docx"));
+    EXPECT_EQ(ownerFile(L"Minutes.docx"), doc(L"~$inutes.docx"));
+    EXPECT_EQ(ownerFile(L"Quarterly.docx"), doc(L"~$arterly.docx"));
+    EXPECT_EQ(ownerFile(L"Quarterly.rtf"), doc(L"~$arterly.rtf"));
+    EXPECT_EQ(ownerFile(L"Notes.odt"), doc(L"~$Notes.odt"));
+}
+
+TEST_F(LockFileMsTest, ExcelAndPowerPointKeepTheWholeName)
+{
+    EXPECT_EQ(ownerFile(L"Quarterly.xlsx"), doc(L"~$Quarterly.xlsx"));
+    EXPECT_EQ(ownerFile(L"Quarterly.ods"), doc(L"~$Quarterly.ods"));
+    EXPECT_EQ(ownerFile(L"Quarterly.pptx"), doc(L"~$Quarterly.pptx"));
+    EXPECT_EQ(ownerFile(L"Quarterly.odp"), doc(L"~$Quarterly.odp"));
+}
+
+TEST_F(LockFileMsTest, ExtensionIsMatchedCaseInsensitively)
+{
+    EXPECT_EQ(ownerFile(L"QUARTERLY.DOCX"), doc(L"~$ARTERLY.DOCX"));
+    EXPECT_TRUE(NSSystem::CLockFileMs::IsSupported(doc(L"Budget.XlSx")));
+}
+
+TEST_F(LockFileMsTest, UnsupportedFormatsGetNoOwnerFile)
+{
+    // Only formats that Euro-Office saves back in place and LibreOffice writes
+    // owner files for: whether Office writes them for the others isn't confirmed
+    for (const wchar_t* name : { L"Budget.xls", L"Report.doc", L"Report.docm", L"Report.dotx", L"Notes.txt",
+                                 L"Page.html", L"Budget.xlsm", L"Budget.xltx", L"Budget.xlsb", L"Budget.csv",
+                                 L"Slides.ppt", L"Slides.ppsx", L"Slides.potx", L"Scan.pdf", L"README" })
+    {
+        EXPECT_FALSE(NSSystem::CLockFileMs::IsSupported(doc(name))) << U_TO_UTF8(std::wstring(name));
+        EXPECT_TRUE(ownerFile(name).empty()) << U_TO_UTF8(std::wstring(name));
+        EXPECT_FALSE(write(name, L"Jane Doe")) << U_TO_UTF8(std::wstring(name));
+    }
+}
+
+TEST_F(LockFileMsTest, WordLayout)
+{
+    ASSERT_TRUE(write(L"Report.docx", L"Jane Doe"));
+    const std::vector<unsigned char> b = readBytes(doc(L"~$Report.docx"));
+
+    ASSERT_EQ(b.size(), 162u);
+    EXPECT_EQ(b[0], 8);
+    EXPECT_EQ(std::string(b.begin() + 1, b.begin() + 9), "Jane Doe");
+    for (size_t i = 9; i < 54; ++i)
+        EXPECT_EQ(b[i], 0) << i;
+    EXPECT_EQ(b[54], 8);
+    EXPECT_EQ(b[55], 0);
+    EXPECT_EQ(b[56], 'J');
+    EXPECT_EQ(b[57], 0);
+    EXPECT_EQ(b[70], 'e');
+    EXPECT_EQ(b[71], 0);
+    for (size_t i = 72; i < b.size(); ++i)
+        EXPECT_EQ(b[i], 0) << i;
+}
+
+TEST_F(LockFileMsTest, ExcelLayout)
+{
+    ASSERT_TRUE(write(L"Budget.xlsx", L"Jane Doe"));
+    const std::vector<unsigned char> b = readBytes(doc(L"~$Budget.xlsx"));
+
+    ASSERT_EQ(b.size(), 165u);
+    EXPECT_EQ(b[0], 8);
+    EXPECT_EQ(std::string(b.begin() + 1, b.begin() + 9), "Jane Doe");
+    for (size_t i = 9; i <= 54; ++i)
+        EXPECT_EQ(b[i], 0x20) << i;
+    EXPECT_EQ(b[55], 8);
+    EXPECT_EQ(b[56], 0);
+    EXPECT_EQ(b[57], 'J');
+    EXPECT_EQ(b[58], 0);
+    EXPECT_EQ(b[71], 'e');
+    EXPECT_EQ(b[72], 0);
+    for (size_t i = 73; i < b.size(); i += 2)
+    {
+        EXPECT_EQ(b[i], 0x20) << i;
+        EXPECT_EQ(b[i + 1], 0) << i + 1;
+    }
+}
+
+TEST_F(LockFileMsTest, PowerPointLayout)
+{
+    ASSERT_TRUE(write(L"Slides.pptx", L"Jane Doe"));
+    const std::vector<unsigned char> b = readBytes(doc(L"~$Slides.pptx"));
+
+    ASSERT_EQ(b.size(), 165u);
+    EXPECT_EQ(b[0], 8);
+    EXPECT_EQ(std::string(b.begin() + 1, b.begin() + 9), "Jane Doe");
+    EXPECT_EQ(b[9], 0);
+    for (size_t i = 10; i <= 54; ++i)
+        EXPECT_EQ(b[i], 0x20) << i;
+    EXPECT_EQ(b[55], 8);
+    EXPECT_EQ(b[56], 0);
+    EXPECT_EQ(b[57], 'J');
+    for (size_t i = 73; i < b.size(); i += 2)
+    {
+        EXPECT_EQ(b[i], 0x20) << i;
+        EXPECT_EQ(b[i + 1], 0) << i + 1;
+    }
+}
+
+TEST_F(LockFileMsTest, NamesRoundTripInEveryLayout)
+{
+    for (const wchar_t* docName : { L"Report.docx", L"Budget.xlsx", L"Slides.pptx" })
+    {
+        EXPECT_EQ(roundTrip(docName, L"Jane Doe"), L"Jane Doe");
+        EXPECT_EQ(roundTrip(docName, L"Jürgen Müller"), L"Jürgen Müller");
+        // outside the basic plane: two UTF-16 units
+        EXPECT_EQ(roundTrip(docName, L"Smile \U0001F600"), L"Smile \U0001F600");
+        // 32 characters: the length byte is 0x20, the same value as the Excel/PowerPoint padding
+        const std::wstring name32(32, L'a');
+        EXPECT_EQ(roundTrip(docName, name32), name32);
+        // the longest name that fits
+        const std::wstring name52(52, L'b');
+        EXPECT_EQ(roundTrip(docName, name52), name52);
+    }
+}
+
+TEST_F(LockFileMsTest, LongNamesAreCut)
+{
+    EXPECT_EQ(roundTrip(L"Report.docx", std::wstring(60, L'x')), std::wstring(52, L'x'));
+    EXPECT_EQ(roundTrip(L"Budget.xlsx", std::wstring(60, L'x')), std::wstring(52, L'x'));
+}
+
+TEST_F(LockFileMsTest, WriteOverwritesAnExistingOwnerFile)
+{
+    ASSERT_TRUE(write(L"Report.docx", L"Someone Else With A Long Name"));
+    EXPECT_EQ(roundTrip(L"Report.docx", L"Me"), L"Me");
+    EXPECT_EQ(readBytes(doc(L"~$Report.docx")).size(), 162u);
+}
+
+TEST_F(LockFileMsTest, EmptyUserNameMeansTheLoginName)
+{
+    // Before, an empty name gave a length byte of 0, which no reader accepts
+    const std::wstring login = NSSystemUtils::GetEnvVariable(L"USER");
+    if (login.empty())
+        GTEST_SKIP() << "no login name in $USER";
+
+    EXPECT_EQ(roundTrip(L"Report.docx", L""), login.substr(0, NSSystem::CLockFileMs::MaxUserNameLength));
+}
+
+TEST_F(LockFileMsTest, ReadRejectsMissingAndMalformedFiles)
+{
+    std::wstring name;
+    EXPECT_FALSE(NSSystem::CLockFileMs(doc(L"Missing.docx")).ReadUserName(name));
+
+    const std::wstring shortFile = ownerFile(L"Short.docx");
+    writeBytes(shortFile, std::vector<unsigned char>(100, 0x41));
+    EXPECT_FALSE(NSSystem::CLockFileMs(doc(L"Short.docx")).ReadUserName(name));
+
+    writeBytes(ownerFile(L"NoLength.docx"), std::vector<unsigned char>(162, 0));
+    EXPECT_FALSE(NSSystem::CLockFileMs(doc(L"NoLength.docx")).ReadUserName(name));
+
+    std::vector<unsigned char> tooLong(162, 0);
+    tooLong[0] = 53;
+    tooLong[54] = 53;
+    writeBytes(ownerFile(L"TooLong.docx"), tooLong);
+    EXPECT_FALSE(NSSystem::CLockFileMs(doc(L"TooLong.docx")).ReadUserName(name));
+}
+
+#ifdef _MAC
+TEST_F(LockFileMsTest, OwnerFileIsHiddenOnMac)
+{
+    // A "~$" name isn't a dot file, so without UF_HIDDEN Finder shows it
+    ASSERT_TRUE(write(L"Report.docx", L"Jane Doe"));
+
+    struct stat st;
+    ASSERT_EQ(stat(U_TO_UTF8(doc(L"~$Report.docx")).c_str(), &st), 0);
+    EXPECT_TRUE(st.st_flags & UF_HIDDEN);
+}
+#endif
+
 // Writing through GIO (LockFileAccess::Gio). GIO also handles local paths, so
 // these run in the same temporary folder as the local-file tests. GIO is only
 // built on Linux (LOCKER_USE_GIO in filelocker.cpp).
@@ -281,6 +513,35 @@ TEST_F(FileLockerTest, GioLockFileOfAUriDocumentIsNextToIt)
 
     record.Release();
     EXPECT_FALSE(NSFile::CFileBinary::Exists(lock));
+}
+
+TEST_F(LockFileMsTest, GioWritesTheSameBytesAsLocal)
+{
+    for (const wchar_t* docName : { L"Report.docx", L"Budget.xlsx", L"Slides.pptx" })
+    {
+        const std::wstring path = ownerFile(docName);
+
+        ASSERT_TRUE(write(docName, L"Jane Doe"));
+        const std::vector<unsigned char> local = readBytes(path);
+        ASSERT_TRUE(NSFile::CFileBinary::Remove(path));
+
+        ASSERT_TRUE(write(docName, L"Jane Doe", NSSystem::LockFileAccess::Gio));
+        EXPECT_EQ(readBytes(path), local) << U_TO_UTF8(std::wstring(docName));
+    }
+}
+
+TEST_F(LockFileMsTest, GioOwnerFileIsReadAndReleasedThroughGio)
+{
+    // A URI, which local file calls can't open
+    NSSystem::CLockFileMs owner(L"file://" + doc(L"Report.docx"), NSSystem::LockFileAccess::Gio, L"Me");
+    ASSERT_TRUE(owner.Write(NSSystem::LockFileWrite::Replace));
+
+    std::wstring name;
+    ASSERT_TRUE(owner.ReadUserName(name));
+    EXPECT_EQ(name, L"Me");
+
+    owner.Release();
+    EXPECT_FALSE(NSFile::CFileBinary::Exists(doc(L"~$Report.docx")));
 }
 
 #endif
