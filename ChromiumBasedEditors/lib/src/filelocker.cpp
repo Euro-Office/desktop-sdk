@@ -102,49 +102,15 @@ namespace NSSystem
 		return std::string::npos;
 	}
 
-	CLockFileLibre::CLockFileLibre(const std::wstring& file)
+	CLockFileLibre::CLockFileLibre(const std::wstring& document, LockFileAccess access, const std::wstring& fullName)
+		: CLockFile(NSFile::GetDirectoryName(document) + L"/.~lock." + DocumentName(document, access) + L"#", access)
 	{
-		m_file = file;
-	}
-	CLockFileLibre::~CLockFileLibre()
-	{
-	}
-
-	CLockFileLibre::CLockFileLibre(const CLockFileLibre& src)
-	{
-		m_file = src.m_file;
-		m_full_name = src.m_full_name;
-		m_user = src.m_user;
-		m_host = src.m_host;
-		m_date = src.m_date;
-		m_user_dir = src.m_user_dir;
-	}
-
-	CLockFileLibre& CLockFileLibre::operator=(const CLockFileLibre& src)
-	{
-		m_file = src.m_file;
-		m_full_name = src.m_full_name;
-		m_user = src.m_user;
-		m_host = src.m_host;
-		m_date = src.m_date;
-		m_user_dir = src.m_user_dir;
-		return *this;
+		Generate(fullName);
 	}
 
 	void CLockFileLibre::Generate(const std::wstring& sFullName)
 	{
-		if (true)
-		{
-#ifdef _WIN32
-			wchar_t user_name[1000];
-			DWORD user_name_len = 1000 + 1;
-			GetUserNameW(user_name, &user_name_len);
-			m_user = NSFile::CUtf8Converter::GetUtf8StringFromUnicode2(user_name, user_name_len - 1);
-#else
-			m_user = NSSystemUtils::GetEnvVariableA(L"USER");
-#endif
-		}
-
+		m_user = U_TO_UTF8(LoginName());
 		m_full_name = sFullName.empty() ? m_user : U_TO_UTF8(sFullName);
 
 		if (true)
@@ -294,16 +260,104 @@ namespace NSSystem
 		}
 	}
 
-	bool CLockFileLibre::Save(LockFileAccess access, LockFileWrite mode)
+	CLockFile::CLockFile(const std::wstring& path, LockFileAccess access) : m_sPath(path), m_eAccess(access)
 	{
-		std::string content = m_full_name + "," + m_user + "," + m_host + "," + m_date + "," + m_user_dir + ";";
-		return WriteLockFile(m_file, (const BYTE*)content.c_str(), content.length(), access, mode);
+	}
+
+	const std::wstring& CLockFile::GetPath() const
+	{
+		return m_sPath;
+	}
+
+	bool CLockFile::Exists() const
+	{
+		return NSFile::CFileBinary::Exists(m_sPath);
+	}
+
+	bool CLockFile::Write(LockFileWrite mode)
+	{
+		const std::string content = Serialize();
+		if (!WriteLockFile(m_sPath, (const BYTE*)content.c_str(), content.length(), m_eAccess, mode))
+			return false;
+		m_sWritten = content;
+		return true;
+	}
+
+	void CLockFile::Release()
+	{
+		std::string current;
+		if (!m_sWritten.empty() && NSFile::CFileBinary::ReadAllTextUtf8A(m_sPath, current) && current == m_sWritten)
+			NSFile::CFileBinary::Remove(m_sPath);
+		m_sWritten.clear();
+	}
+
+	std::wstring CLockFile::DocumentName(const std::wstring& document, LockFileAccess access)
+	{
+		std::wstring sFilename = NSFile::GetFileName(document);
+		if (LockFileAccess::Gio == access)
+		{
+#ifdef LOCKER_USE_GIO
+			std::string fileA = U_TO_UTF8(document);
+			GFile* file = g_file_new_for_path(fileA.c_str());
+			if (file)
+			{
+				GError* error = NULL;
+				GFileInfo* info = g_file_query_info(file,
+													G_FILE_ATTRIBUTE_STANDARD_DISPLAY_NAME ","
+													G_FILE_ATTRIBUTE_STANDARD_NAME,
+													G_FILE_QUERY_INFO_NONE,
+													NULL, &error);
+
+				if (info && !error)
+				{
+					const char* displayName = g_file_info_get_display_name(info);
+					if (displayName)
+					{
+						std::string result = displayName;
+						sFilename = UTF8_TO_U(result);
+					}
+					g_object_unref(info);
+				}
+
+				if (error)
+					g_error_free(error);
+
+				g_object_unref(file);
+			}
+#endif
+		}
+		return sFilename;
+	}
+
+	std::wstring CLockFile::LoginName()
+	{
+#ifdef _WIN32
+		wchar_t user_name[1000];
+		DWORD user_name_len = 1000;
+		if (!GetUserNameW(user_name, &user_name_len))
+			return L"";
+		return std::wstring(user_name, user_name_len - 1);	// the length counts the terminating null
+#else
+		return NSSystemUtils::GetEnvVariable(L"USER");
+#endif
+	}
+
+	std::string CLockFileLibre::Serialize() const
+	{
+		return m_full_name + "," + m_user + "," + m_host + "," + m_date + "," + m_user_dir + ";";
 	}
 
 	void CLockFileLibre::Load()
 	{
+		// a field the file lacks must not keep our value
+		m_full_name.clear();
+		m_user.clear();
+		m_host.clear();
+		m_date.clear();
+		m_user_dir.clear();
+
 		std::string content;
-		if (NSFile::CFileBinary::ReadAllTextUtf8A(m_file, content))
+		if (NSFile::CFileBinary::ReadAllTextUtf8A(m_sPath, content))
 		{
 			std::string::size_type pos1 = 0;
 
@@ -343,7 +397,7 @@ namespace NSSystem
 		}
 	}
 
-	bool CLockFileLibre::IsEqual(const CLockFileLibre& lock)
+	bool CLockFileLibre::IsEqual(const CLockFileLibre& lock) const
 	{
 		// m_full_name is left out on purpose: renaming yourself in the app
 		// must not turn your own lock into someone else's
@@ -359,9 +413,28 @@ namespace NSSystem
 		return true;
 	}
 
-	std::wstring CLockFileLibre::GetPath()
+	LockFileOwner CLockFileLibre::GetOwner() const
 	{
-		return m_file;
+		if (!Exists())
+			return LockFileOwner::None;
+
+		CLockFileLibre existing(*this);
+		existing.Load();
+		return IsEqual(existing) ? LockFileOwner::Us : LockFileOwner::SomeoneElse;
+	}
+
+	LockFileOwner CLockFileLibre::Take()
+	{
+		if (Write(LockFileWrite::CreateNew))
+			return LockFileOwner::Us;
+
+		// Couldn't create it. If it isn't there, no lock file can be written here
+		// (e.g. a read-only folder): lock without one, as before.
+		const LockFileOwner owner = GetOwner();
+		// Our own old one (e.g. left by a crash): bring it up to date
+		if (LockFileOwner::Us == owner)
+			Write(LockFileWrite::Replace);
+		return owner;
 	}
 }
 
@@ -423,11 +496,10 @@ namespace NSSystem
 
 		virtual bool Lock()
 		{
-			CLockFileLibre lockFile(L"");
 			if (IsUseLockFile())
 			{
-				lockFile = CheckLockFilePath(m_sFile, LockFileAccess::Local, m_sUserFullName);
-				if (lockFile.GetPath().empty())
+				m_pLockFile.reset(new CLockFileLibre(m_sFile, LockFileAccess::Local, m_sUserFullName));
+				if (LockFileOwner::SomeoneElse == m_pLockFile->GetOwner())
 					return false;
 			}
 
@@ -448,9 +520,9 @@ namespace NSSystem
 				bResult = false;
 			}
 
-			if (bResult && !lockFile.GetPath().empty() && LockFileOwner::SomeoneElse == TakeLockFile(lockFile, LockFileAccess::Local))
+			if (bResult && m_pLockFile && LockFileOwner::SomeoneElse == m_pLockFile->Take())
 			{
-				// someone else's lock file appeared after CheckLockFilePath
+				// someone else's lock file appeared after GetOwner()
 				Unlock();
 				return false;
 			}
@@ -472,7 +544,8 @@ namespace NSSystem
 				bResult = true;
 			}
 
-			DeleteLockFile();
+			if (m_pLockFile)
+				m_pLockFile->Release();
 			return bResult;
 		}
 
@@ -529,12 +602,9 @@ namespace NSSystem
 			}
 			CloseHandle(hFile);
 
-			if (lockType == LockType::ltNone && IsUseLockFile())
-			{
-				CLockFileLibre tmp = CheckLockFilePath(file);
-				if (tmp.GetPath().empty())
-					return LockType::ltLocked;
-			}
+			if (lockType == LockType::ltNone && IsUseLockFile() &&
+				LockFileOwner::SomeoneElse == CLockFileLibre(file).GetOwner())
+				return LockType::ltLocked;
 
 			return lockType;
 		}
@@ -568,16 +638,15 @@ namespace NSSystem
 
 		virtual bool Lock()
 		{
-			CLockFileLibre lockFile(L"");
 			if (IsUseLockFile())
 			{
-				lockFile = CheckLockFilePath(m_sFile, LockFileAccess::Local, m_sUserFullName);
-				if (lockFile.GetPath().empty())
+				m_pLockFile.reset(new CLockFileLibre(m_sFile, LockFileAccess::Local, m_sUserFullName));
+				if (LockFileOwner::SomeoneElse == m_pLockFile->GetOwner())
 					return false;
 			}
 
-			// someone else's lock file appeared after CheckLockFilePath
-			if (!lockFile.GetPath().empty() && LockFileOwner::SomeoneElse == TakeLockFile(lockFile, LockFileAccess::Local))
+			// someone else's lock file appeared after GetOwner()
+			if (m_pLockFile && LockFileOwner::SomeoneElse == m_pLockFile->Take())
 				return false;
 
 			std::string sFileA = U_TO_UTF8(m_sFile);
@@ -590,7 +659,8 @@ namespace NSSystem
 
 		virtual bool Unlock()
 		{
-			DeleteLockFile();
+			if (m_pLockFile)
+				m_pLockFile->Release();
 			if (-1 == m_nDescriptor)
 				return true;
 			close(m_nDescriptor);
@@ -651,12 +721,9 @@ namespace NSSystem
 		{
 			LockType lockType = LockType::ltNone;
 
-			if (lockType == LockType::ltNone && IsUseLockFile())
-			{
-				CLockFileLibre tmp = CheckLockFilePath(file);
-				if (tmp.GetPath().empty())
-					return LockType::ltLocked;
-			}
+			if (lockType == LockType::ltNone && IsUseLockFile() &&
+				LockFileOwner::SomeoneElse == CLockFileLibre(file).GetOwner())
+				return LockType::ltLocked;
 
 			return lockType;
 		}
@@ -675,11 +742,10 @@ namespace NSSystem
 
 		virtual bool Lock()
 		{
-			CLockFileLibre lockFile(L"");
 			if (IsUseLockFile())
 			{
-				lockFile = CheckLockFilePath(m_sFile, LockFileAccess::Local, m_sUserFullName);
-				if (lockFile.GetPath().empty())
+				m_pLockFile.reset(new CLockFileLibre(m_sFile, LockFileAccess::Local, m_sUserFullName));
+				if (LockFileOwner::SomeoneElse == m_pLockFile->GetOwner())
 					return false;
 			}
 
@@ -705,9 +771,9 @@ namespace NSSystem
 			bResult = (0 == fcntl(m_nDescriptor, F_SETLKW, &_lock));
 #endif
 
-			if (bResult && !lockFile.GetPath().empty() && LockFileOwner::SomeoneElse == TakeLockFile(lockFile, LockFileAccess::Local))
+			if (bResult && m_pLockFile && LockFileOwner::SomeoneElse == m_pLockFile->Take())
 			{
-				// someone else's lock file appeared after CheckLockFilePath
+				// someone else's lock file appeared after GetOwner()
 				Unlock();
 				return false;
 			}
@@ -718,7 +784,8 @@ namespace NSSystem
 
 		virtual bool Unlock()
 		{
-			DeleteLockFile();
+			if (m_pLockFile)
+				m_pLockFile->Release();
 			if (-1 == m_nDescriptor)
 				return true;
 
@@ -771,12 +838,9 @@ namespace NSSystem
 				lockType = LockType::ltLocked;
 			close(nDescriptor);
 
-			if (lockType == LockType::ltNone && IsUseLockFile())
-			{
-				CLockFileLibre tmp = CheckLockFilePath(file);
-				if (tmp.GetPath().empty())
-					return LockType::ltLocked;
-			}
+			if (lockType == LockType::ltNone && IsUseLockFile() &&
+				LockFileOwner::SomeoneElse == CLockFileLibre(file).GetOwner())
+				return LockType::ltLocked;
 
 			return lockType;
 		}
@@ -811,11 +875,10 @@ namespace NSSystem
 
 		virtual bool Lock()
 		{
-			CLockFileLibre lockFile(L"");
 			if (IsUseLockFile())
 			{
-				lockFile = CheckLockFilePath(m_sFile, LockFileAccess::Gio, m_sUserFullName);
-				if (lockFile.GetPath().empty())
+				m_pLockFile.reset(new CLockFileLibre(m_sFile, LockFileAccess::Gio, m_sUserFullName));
+				if (LockFileOwner::SomeoneElse == m_pLockFile->GetOwner())
 					return false;
 			}
 
@@ -847,9 +910,9 @@ namespace NSSystem
 					g_error_free (err);
 			}
 
-			if (bResult && !lockFile.GetPath().empty() && LockFileOwner::SomeoneElse == TakeLockFile(lockFile, LockFileAccess::Gio))
+			if (bResult && m_pLockFile && LockFileOwner::SomeoneElse == m_pLockFile->Take())
 			{
-				// someone else's lock file appeared after CheckLockFilePath
+				// someone else's lock file appeared after GetOwner()
 				Unlock();
 				return false;
 			}
@@ -886,7 +949,8 @@ namespace NSSystem
 				bResult = true;
 			}
 
-			DeleteLockFile();
+			if (m_pLockFile)
+				m_pLockFile->Release();
 			return bResult;
 		}
 
@@ -983,12 +1047,9 @@ namespace NSSystem
 				lockType = LockType::ltReadOnly;	// ltLocked
 			delete pLocker;
 
-			if (lockType == LockType::ltNone && IsUseLockFile())
-			{
-				CLockFileLibre tmp = CheckLockFilePath(file, LockFileAccess::Gio);
-				if (tmp.GetPath().empty())
-					return LockType::ltLocked;
-			}
+			if (lockType == LockType::ltNone && IsUseLockFile() &&
+				LockFileOwner::SomeoneElse == CLockFileLibre(file, LockFileAccess::Gio).GetOwner())
+				return LockType::ltLocked;
 
 			return lockType;
 		}
@@ -1067,107 +1128,13 @@ namespace NSSystem
 		return NULL;
 	}
 
-	CFileLocker::CFileLocker(const std::wstring& file, const std::wstring& fullName) : m_oLockRecord(L"")
+	CFileLocker::CFileLocker(const std::wstring& file, const std::wstring& fullName)
 	{
 		m_sFile = file;
-		m_sLockFilePath = L"";
 		m_sUserFullName = fullName;
 	}
 	CFileLocker::~CFileLocker()
 	{
-	}
-
-	CLockFileLibre CFileLocker::CheckLockFilePath(const std::wstring& file, LockFileAccess access, const std::wstring& fullName)
-	{
-		std::wstring sDirectory = NSFile::GetDirectoryName(file);
-		std::wstring sFilename = NSFile::GetFileName(file);
-
-#ifdef LOCKER_USE_GIO
-		if (LockFileAccess::Gio == access)
-		{
-			std::string fileA = U_TO_UTF8(file);
-			GFile* file = g_file_new_for_path(fileA.c_str());
-			if (file)
-			{
-				GError* error = NULL;
-				GFileInfo* info = g_file_query_info(file,
-													G_FILE_ATTRIBUTE_STANDARD_DISPLAY_NAME ","
-													G_FILE_ATTRIBUTE_STANDARD_NAME,
-													G_FILE_QUERY_INFO_NONE,
-													NULL, &error);
-
-				if (info && !error)
-				{
-					const char* displayName = g_file_info_get_display_name(info);
-					if (displayName)
-					{
-						std::string result = displayName;
-						sFilename = UTF8_TO_U(result);
-					}
-					g_object_unref(info);
-				}
-
-				if (error)
-					g_error_free(error);
-
-				g_object_unref(file);
-			}
-		}
-#endif
-
-		std::wstring sLockFile = sDirectory + L"/.~lock." + sFilename + L"#";
-
-		CLockFileLibre tempCur(sLockFile);
-		tempCur.Generate(fullName);
-
-		if (NSFile::CFileBinary::Exists(sLockFile))
-		{
-			CLockFileLibre tempSaved(sLockFile);
-			tempSaved.Load();
-
-			if (!tempCur.IsEqual(tempSaved))
-				return CLockFileLibre(L"");
-		}
-		return tempCur;
-	}
-	LockFileOwner CFileLocker::TakeLockFile(CLockFileLibre& lockFile, LockFileAccess access)
-	{
-		const std::wstring sPath = lockFile.GetPath();
-
-		if (!lockFile.Save(access, LockFileWrite::CreateNew))
-		{
-			// Couldn't create it, and it isn't there: no lock file can be written here
-			// (e.g. a read-only folder). Lock without one, as before.
-			if (!NSFile::CFileBinary::Exists(sPath))
-				return LockFileOwner::None;
-
-			CLockFileLibre existing(sPath);
-			existing.Load();
-			if (!lockFile.IsEqual(existing))
-				return LockFileOwner::SomeoneElse;
-
-			// Our own old record (e.g. left by a crash): bring it up to date.
-			// If that fails it's still ours, so record it anyway.
-			lockFile.Save(access, LockFileWrite::Replace);
-		}
-
-		m_sLockFilePath = sPath;
-		m_oLockRecord = lockFile;
-		return LockFileOwner::Us;
-	}
-
-	void CFileLocker::DeleteLockFile()
-	{
-		// Only remove the lock file if it's still ours: someone may have taken
-		// over the lock while we had the file open
-		if (!m_sLockFilePath.empty() && NSFile::CFileBinary::Exists(m_sLockFilePath))
-		{
-			CLockFileLibre current(m_sLockFilePath);
-			current.Load();
-			if (m_oLockRecord.IsEqual(current))
-				NSFile::CFileBinary::Remove(m_sLockFilePath);
-		}
-		m_sLockFilePath = L"";
 	}
 
 	bool CFileLocker::IsEmpty()
