@@ -26,6 +26,14 @@ TEST(CloudPortalsStartPage, OtherFramesAreNot)
 	EXPECT_FALSE(NSCloudPortals::IsStartPage("", true));
 }
 
+TEST(CloudPortalsStartPage, OtherLocalPagesAreNot)
+{
+	EXPECT_FALSE(NSCloudPortals::IsStartPage("file:///opt/euro-office/editors/web-apps/apps/api/documents/index.html?doctype=word", true));
+	EXPECT_FALSE(NSCloudPortals::IsStartPage("file:///C:/Program%20Files/Euro-Office/editors/web-apps/apps/api/documents/index.html", true));
+	EXPECT_FALSE(NSCloudPortals::IsStartPage("file:///Applications/Euro-Office.app/Contents/Resources/login/acknowledgments.html", true));
+	EXPECT_FALSE(NSCloudPortals::IsStartPage("file:///home/me/Downloads/page.html#/index.html", true));
+}
+
 TEST(CloudPortalsXml, EncodesAttributeValues)
 {
 	EXPECT_EQ(NSCloudPortals::EncodeXmlAttribute(L"https://cloud.example.com/nc"), L"https://cloud.example.com/nc");

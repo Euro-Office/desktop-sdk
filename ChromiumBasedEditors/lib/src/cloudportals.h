@@ -15,10 +15,18 @@
 // addCloud) and the portal keys in cloud_info.xml. Without CEF, so tests/ can use it.
 namespace NSCloudPortals
 {
-	// The app loads the start page from a local file into a browser's main frame
+	// The app loads the start page from a local index.html into a browser's main frame
+	// (<app>/index.html, or login/index.html on macOS). Local editor tabs load
+	// <app>/editors/web-apps/apps/api/documents/index.html the same way, so exclude it.
 	inline bool IsStartPage(const std::string& sFrameUrl, bool bIsMainFrame)
 	{
-		return bIsMainFrame && 0 == sFrameUrl.find("file:///");
+		const std::string sPath = sFrameUrl.substr(0, sFrameUrl.find_first_of("?#"));
+		const std::string sPage = "/index.html";
+		const std::string sEditors = "/apps/api/documents/index.html";
+		auto endsWith = [&sPath](const std::string& sEnd) {
+			return sPath.length() >= sEnd.length() && 0 == sPath.compare(sPath.length() - sEnd.length(), sEnd.length(), sEnd);
+		};
+		return bIsMainFrame && 0 == sPath.find("file:///") && endsWith(sPage) && !endsWith(sEditors);
 	}
 
 	// Whether sUrl is the portal sPortal or a page on it: "https://cloud.example.com/nc/apps"
