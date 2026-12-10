@@ -267,6 +267,22 @@ TEST_F(FileLockerTest, GioReplacesAnOldLockFileRecord)
     EXPECT_EQ(lockFileContent().rfind("New Name,", 0), 0u) << lockFileContent();
 }
 
+TEST_F(FileLockerTest, GioLockFileOfAUriDocumentIsNextToIt)
+{
+    // The URI's name is escaped, and the lock file name ends in '#': the lock
+    // file must still be the one LibreOffice uses, under the display name
+    const std::wstring document = m_dir + L"/my report.docx";
+    const std::wstring lock = m_dir + L"/.~lock.my report.docx#";
+    ASSERT_TRUE(NSFile::CFileBinary::SaveToFile(document, L"content"));
+
+    NSSystem::CLockFileLibre record(L"file://" + m_dir + L"/my%20report.docx", NSSystem::LockFileAccess::Gio, L"Me");
+    ASSERT_EQ(record.Take(), NSSystem::LockFileOwner::Us);
+    EXPECT_TRUE(NSFile::CFileBinary::Exists(lock));
+
+    record.Release();
+    EXPECT_FALSE(NSFile::CFileBinary::Exists(lock));
+}
+
 #endif
 
 // Taking and releasing the lock file without touching someone else's
@@ -280,7 +296,10 @@ class LockFileTakeoverTest : public FileLockerTest, public ::testing::WithParamI
 protected:
     NSSystem::CLockFileLibre ourRecord(const std::wstring& fullName = L"Me") const
     {
-        return NSSystem::CLockFileLibre(m_file, GetParam(), fullName);
+        // Through GIO as a URI, which local file calls can't open: so every read,
+        // check and removal must go through GIO, as for e.g. an smb:// document
+        const std::wstring document = (NSSystem::LockFileAccess::Gio == GetParam()) ? L"file://" + m_file : m_file;
+        return NSSystem::CLockFileLibre(document, GetParam(), fullName);
     }
 };
 
