@@ -143,6 +143,41 @@ namespace NSSystem
 		std::string m_user_dir;
 	};
 
+	// Which Microsoft Office application's owner file layout a document gets
+	enum class MSOAppType
+	{
+		None,
+		Word,
+		Excel,
+		PowerPoint
+	};
+
+	// Microsoft Office's owner file "~$<name>" next to the document, holding the
+	// name of the user who has it open. Byte layout as in LibreOffice's
+	// svl/source/misc/msodocumentlockfile.cxx.
+	class CLockFileMs : public CLockFile
+	{
+	public:
+		// The user name is cut to this many UTF-16 units
+		static const int MaxUserNameLength = 52;
+
+		// Whether the document's format gets an owner file; if not, Write() fails
+		static bool IsSupported(const std::wstring& document);
+
+		// userName: display name of the user; if empty, the login name is used
+		CLockFileMs(const std::wstring& document, LockFileAccess access = LockFileAccess::Local, const std::wstring& userName = L"");
+
+		// Reads the user name from the owner file there now
+		bool ReadUserName(std::wstring& userName) const;
+
+	protected:
+		std::string Serialize() const override;
+
+	private:
+		MSOAppType   m_eApp;
+		std::wstring m_sUserName;
+	};
+
 	class CFileLocker
 	{
 	public:
