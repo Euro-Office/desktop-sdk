@@ -178,6 +178,31 @@ namespace NSSystem
 		std::wstring m_sUserName;
 	};
 
+	// The lock files of one document, and the rules that combine them. The
+	// LibreOffice lock file alone says whose they are: the owner file has only a
+	// name, which other users on other computers may share.
+	class CDocumentLockFiles
+	{
+	public:
+		// fullName: display name of the user; if empty, the login name is used
+		CDocumentLockFiles(const std::wstring& document, LockFileAccess access = LockFileAccess::Local, const std::wstring& fullName = L"");
+
+		// The LibreOffice lock file is someone else's, OR (outside Windows, where
+		// Office's share mode isn't seen) an owner file is there without a
+		// LibreOffice lock file of ours (e.g. Microsoft Office has it open)
+		bool IsLockedBySomeoneElse() const;
+		// Takes the LibreOffice lock file (see CLockFileLibre::Take), and only once
+		// it's ours writes the owner file, replacing only one of ours. A failed owner
+		// file doesn't fail the lock, as in LibreOffice.
+		LockFileOwner Take();
+		// The owner file first, so it never sits without our LibreOffice lock file
+		void Release();
+
+	private:
+		CLockFileLibre               m_oLibre;
+		std::unique_ptr<CLockFileMs> m_pMs;	// null if the format gets no owner file
+	};
+
 	class CFileLocker
 	{
 	public:
@@ -185,8 +210,8 @@ namespace NSSystem
 		std::wstring m_sUserFullName;
 
 	protected:
-		// Our lock file, set by Lock() and released by Unlock(); null if lock files aren't used
-		std::unique_ptr<CLockFileLibre> m_pLockFile;
+		// Our lock files, set by Lock() and released by Unlock(); null if lock files aren't used
+		std::unique_ptr<CDocumentLockFiles> m_pLockFiles;
 
 	public:
 		CFileLocker(const std::wstring& file, const std::wstring& fullName = L"");
