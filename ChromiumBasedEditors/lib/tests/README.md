@@ -2,7 +2,7 @@
 
 GoogleTest suites registered with CTest, following the same setup as core
 (see `core/TESTING.md`). They are off by default and enabled with
-`-DEO_BUILD_TESTS=ON` plus the vcpkg `tests` manifest feature.
+`-DEO_BUILD_TESTS=ON`.
 
 The SDK is normally built as part of desktop-apps
 (`desktop-apps/win-linux/CMakeLists.txt`), which sets `EO_BUILD_TESTS` for
