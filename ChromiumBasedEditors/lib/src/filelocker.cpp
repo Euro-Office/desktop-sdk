@@ -566,12 +566,12 @@ namespace NSSystem
 		{
 			m_nDescriptor = INVALID_HANDLE_VALUE;
 		}
-		virtual ~CFileLockerWin()
+		~CFileLockerWin() override
 		{
 			Unlock();
 		}
 
-		virtual bool Lock()
+		bool Lock() override
 		{
 			if (IsUseLockFile())
 			{
@@ -606,7 +606,7 @@ namespace NSSystem
 			return bResult;
 		}
 
-		virtual bool Unlock()
+		bool Unlock() override
 		{
 			bool bResult = false;
 
@@ -626,7 +626,7 @@ namespace NSSystem
 			return bResult;
 		}
 
-		virtual bool SeekFile(DWORD dwPosition)
+		bool SeekFile(DWORD dwPosition) override
 		{
 			bool bResult = false;
 			if ( m_nDescriptor != INVALID_HANDLE_VALUE )
@@ -634,7 +634,7 @@ namespace NSSystem
 			return bResult;
 		}
 
-		virtual bool Truncate(DWORD dwPosition)
+		bool Truncate(DWORD dwPosition) override
 		{
 			bool bResult = false;
 			if ( m_nDescriptor != INVALID_HANDLE_VALUE )
@@ -642,7 +642,7 @@ namespace NSSystem
 			return bResult;
 		}
 
-		virtual bool WriteFile(const void* pData, DWORD dwBytesToWrite, DWORD& dwSizeWrite)
+		bool WriteFile(const void* pData, DWORD dwBytesToWrite, DWORD& dwSizeWrite) override
 		{
 			bool bResult = false;
 			if ( m_nDescriptor != INVALID_HANDLE_VALUE )
@@ -708,12 +708,12 @@ namespace NSSystem
 		{
 			m_nDescriptor = -1;
 		}
-		virtual ~CFileLockerEmpty()
+		~CFileLockerEmpty() override
 		{
 			Unlock();
 		}
 
-		virtual bool Lock()
+		bool Lock() override
 		{
 			if (IsUseLockFile())
 			{
@@ -734,7 +734,7 @@ namespace NSSystem
 			return true;
 		}
 
-		virtual bool Unlock()
+		bool Unlock() override
 		{
 			if (m_pLockFile)
 				m_pLockFile->Release();
@@ -745,7 +745,7 @@ namespace NSSystem
 			return true;
 		}
 
-		virtual bool SeekFile(DWORD dwPosition)
+		bool SeekFile(DWORD dwPosition) override
 		{
 			bool bResult = false;
 			if ( m_nDescriptor != -1 )
@@ -753,7 +753,7 @@ namespace NSSystem
 			return bResult;
 		}
 
-		virtual bool Truncate(DWORD dwPosition)
+		bool Truncate(DWORD dwPosition) override
 		{
 			bool bResult = false;
 			if ( m_nDescriptor != -1 )
@@ -761,7 +761,7 @@ namespace NSSystem
 			return bResult;
 		}
 
-		virtual bool WriteFile(const void* pData, DWORD dwBytesToWrite, DWORD& dwSizeWrite)
+		bool WriteFile(const void* pData, DWORD dwBytesToWrite, DWORD& dwSizeWrite) override
 		{
 			if (!NSFile::CFileBinary::Exists(m_sFile))
 			{
@@ -784,7 +784,7 @@ namespace NSSystem
 			return bResult;
 		}
 
-		virtual bool IsEmpty()
+		bool IsEmpty() override
 		{
 			return true;
 		}
@@ -812,12 +812,12 @@ namespace NSSystem
 		CFileLockerFCNTL(const std::wstring& file, const std::wstring& fullName = L"") : CFileLockerEmpty(file, fullName)
 		{
 		}
-		virtual ~CFileLockerFCNTL()
+		~CFileLockerFCNTL() override
 		{
 			Unlock();
 		}
 
-		virtual bool Lock()
+		bool Lock() override
 		{
 			if (IsUseLockFile())
 			{
@@ -859,7 +859,7 @@ namespace NSSystem
 			return  bResult;
 		}
 
-		virtual bool Unlock()
+		bool Unlock() override
 		{
 			if (m_pLockFile)
 				m_pLockFile->Release();
@@ -945,12 +945,12 @@ namespace NSSystem
 			m_pOutputStream = NULL;
 			m_bIsReplace = false;
 		}
-		virtual ~CFileLockerGIO()
+		~CFileLockerGIO() override
 		{
 			Unlock();
 		}
 
-		virtual bool Lock()
+		bool Lock() override
 		{
 			if (IsUseLockFile())
 			{
@@ -997,7 +997,7 @@ namespace NSSystem
 			return  bResult;
 		}
 
-		virtual bool Unlock()
+		bool Unlock() override
 		{
 			bool bResult = false;
 
@@ -1031,7 +1031,7 @@ namespace NSSystem
 			return bResult;
 		}
 
-		virtual bool SeekFile(DWORD dwPosition)
+		bool SeekFile(DWORD dwPosition) override
 		{
 			bool bResult = false;
 			if (m_pFile && m_pOutputStream)
@@ -1049,7 +1049,7 @@ namespace NSSystem
 			return bResult;
 		}
 
-		virtual bool Truncate(DWORD dwPosition)
+		bool Truncate(DWORD dwPosition) override
 		{
 			bool bResult = false;
 			if (m_pFile && m_pOutputStream)
@@ -1076,7 +1076,7 @@ namespace NSSystem
 			return bResult;
 		}
 
-		virtual bool StartWrite()
+		bool StartWrite() override
 		{
 			if (!m_pOutputStream && m_bIsReplace)
 			{
@@ -1098,7 +1098,7 @@ namespace NSSystem
 			return true;
 		}
 
-		virtual bool WriteFile(const void* pData, DWORD dwBytesToWrite, DWORD& dwSizeWrite)
+		bool WriteFile(const void* pData, DWORD dwBytesToWrite, DWORD& dwSizeWrite) override
 		{
 			bool bResult = false;
 			if (m_pFile && pData && m_pOutputStream)
