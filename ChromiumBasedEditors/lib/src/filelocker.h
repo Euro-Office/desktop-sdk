@@ -42,6 +42,7 @@
 #define FILELOCKER_H
 
 #include <iostream>
+#include <memory>
 #include "../../../../core/DesktopEditor/common/Directory.h"
 #include "../../../../core/DesktopEditor/common/Types.h"
 
@@ -78,57 +79,80 @@ namespace NSSystem
 		SomeoneElse
 	};
 
-	class CLockFileLibre
+	// One lock file next to a document. It remembers what it wrote, so it
+	// removes only a file that is still its own.
+	class CLockFile
 	{
+	public:
+		virtual ~CLockFile() = default;
+
+		const std::wstring& GetPath() const;
+		bool Exists() const;
+		// Writes Serialize() and remembers the bytes if that succeeds
+		bool Write(LockFileWrite mode);
+		// Removes the file if it still holds the bytes we wrote: someone may have
+		// taken the lock over while we had the document open
+		void Release();
+
+	protected:
+		CLockFile(const std::wstring& path, LockFileAccess access);
+
+		virtual std::string Serialize() const = 0;
+
+		// The document's file name, or its GIO display name
+		static std::wstring DocumentName(const std::wstring& document, LockFileAccess access);
+		// The user's login name, the fallback for an empty display name
+		static std::wstring LoginName();
+
+		std::wstring   m_sPath;
+		LockFileAccess m_eAccess;
+		std::string    m_sWritten;	// empty until Write() succeeds
+	};
+
+	// The LibreOffice lock file ".~lock.<name>#"
+	class CLockFileLibre : public CLockFile
+	{
+	public:
+		// fullName: display name of the user; if empty, the login name is used
+		CLockFileLibre(const std::wstring& document, LockFileAccess access = LockFileAccess::Local, const std::wstring& fullName = L"");
+
+		// Who holds the lock file there now: same user, host and user dir as us?
+		LockFileOwner GetOwner() const;
+		// Writes our lock file, without overwriting someone else's, and returns who
+		// holds it afterwards. Us: written, or our own old one refreshed. None: no lock
+		// file can be written here (e.g. a read-only folder). SomeoneElse: theirs is
+		// left as it is.
+		LockFileOwner Take();
+
+	protected:
+		std::string Serialize() const override;
+
 	private:
+		void Generate(const std::wstring& sFullName);
+		void Load();
+		bool IsEqual(const CLockFileLibre& lock) const;
+
 		// Shown by LibreOffice as "locked by"; not part of the ownership check (see IsEqual)
 		std::string m_full_name;
 		std::string m_user;
 		std::string m_host;
 		std::string m_date;
 		std::string m_user_dir;
-
-		std::wstring m_file;
-
-	public:
-		CLockFileLibre(const std::wstring& file);
-		~CLockFileLibre();
-		CLockFileLibre(const CLockFileLibre& file);
-		CLockFileLibre& operator=(const CLockFileLibre& file);
-
-	public:
-		// sFullName: display name of the user; if empty, the login name is used
-		void Generate(const std::wstring& sFullName = L"");
-		bool Save(LockFileAccess access = LockFileAccess::Local, LockFileWrite mode = LockFileWrite::Replace);
-		void Load();
-		bool IsEqual(const CLockFileLibre& lock);
-
-		std::wstring GetPath();
 	};
 
 	class CFileLocker
 	{
 	public:
 		std::wstring m_sFile;
-		std::wstring m_sLockFilePath;
 		std::wstring m_sUserFullName;
 
 	protected:
-		// The lock file record we wrote (valid while m_sLockFilePath isn't empty)
-		CLockFileLibre m_oLockRecord;
-
-		// Writes our lock file record, without overwriting someone else's, and returns
-		// who holds the lock file afterwards. Us: written, or our own old one refreshed.
-		// None: no lock file can be written here (e.g. a read-only folder), nothing is
-		// recorded. SomeoneElse: theirs is left as it is.
-		LockFileOwner TakeLockFile(CLockFileLibre& lockFile, LockFileAccess access);
+		// Our lock file, set by Lock() and released by Unlock(); null if lock files aren't used
+		std::unique_ptr<CLockFileLibre> m_pLockFile;
 
 	public:
 		CFileLocker(const std::wstring& file, const std::wstring& fullName = L"");
 		virtual ~CFileLocker();
-
-		static CLockFileLibre CheckLockFilePath(const std::wstring& file, LockFileAccess access = LockFileAccess::Local, const std::wstring& fullName = L"");
-		virtual void DeleteLockFile();
 
 		virtual bool Lock()   = 0;
 		virtual bool Unlock() = 0;

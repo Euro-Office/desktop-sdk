@@ -92,7 +92,6 @@ TEST_F(FileLockerTest, LockWritesALockFileAndUnlockRemovesIt)
 
     ASSERT_TRUE(locker->Lock());
     EXPECT_TRUE(NSFile::CFileBinary::Exists(lockFile()));
-    EXPECT_EQ(locker->m_sLockFilePath, lockFile());
     EXPECT_TRUE(NSSystem::CFileLocker::IsHandled(m_file));
 
     ASSERT_TRUE(locker->Unlock());
@@ -245,9 +244,8 @@ TEST_F(FileLockerTest, ReadOnlyFileIsReportedAsReadOnly)
 
 TEST_F(FileLockerTest, LockFileRecordIsWrittenThroughGio)
 {
-    NSSystem::CLockFileLibre record(lockFile());
-    record.Generate(L"Jane Doe");
-    ASSERT_TRUE(record.Save(NSSystem::LockFileAccess::Gio));
+    NSSystem::CLockFileLibre record(m_file, NSSystem::LockFileAccess::Gio, L"Jane Doe");
+    ASSERT_TRUE(record.Write(NSSystem::LockFileWrite::Replace));
 
     const std::string content = lockFileContent();
     EXPECT_EQ(content.rfind("Jane Doe,", 0), 0u) << content;
@@ -259,14 +257,12 @@ TEST_F(FileLockerTest, GioReplacesAnOldLockFileRecord)
 {
     // An old lock file of ours, e.g. left behind by a crash
     {
-        NSSystem::CLockFileLibre record(lockFile());
-        record.Generate(L"Old Name");
-        ASSERT_TRUE(record.Save(NSSystem::LockFileAccess::Gio));
+        NSSystem::CLockFileLibre record(m_file, NSSystem::LockFileAccess::Gio, L"Old Name");
+        ASSERT_TRUE(record.Write(NSSystem::LockFileWrite::Replace));
     }
 
-    NSSystem::CLockFileLibre record(lockFile());
-    record.Generate(L"New Name");
-    ASSERT_TRUE(record.Save(NSSystem::LockFileAccess::Gio));
+    NSSystem::CLockFileLibre record(m_file, NSSystem::LockFileAccess::Gio, L"New Name");
+    ASSERT_TRUE(record.Write(NSSystem::LockFileWrite::Replace));
 
     EXPECT_EQ(lockFileContent().rfind("New Name,", 0), 0u) << lockFileContent();
 }
@@ -279,29 +275,12 @@ namespace {
 
 const wchar_t* const kForeignLock = L",someone-else,other-host,01.01.2026 10:00,/home/someone-else/.config;";
 
-// Exposes TakeLockFile, so a test can hand it a lock file that "appeared" after
-// CheckLockFilePath, which is the race Lock() has to survive
-class TestLocker : public NSSystem::CFileLocker
-{
-public:
-    using NSSystem::CFileLocker::CFileLocker;
-    using NSSystem::CFileLocker::TakeLockFile;
-
-    bool Lock() override { return true; }
-    bool Unlock() override { DeleteLockFile(); return true; }
-    bool SeekFile(DWORD) override { return false; }
-    bool Truncate(DWORD) override { return false; }
-    bool WriteFile(const void*, DWORD, DWORD&) override { return false; }
-};
-
 class LockFileTakeoverTest : public FileLockerTest, public ::testing::WithParamInterface<NSSystem::LockFileAccess>
 {
 protected:
     NSSystem::CLockFileLibre ourRecord(const std::wstring& fullName = L"Me") const
     {
-        NSSystem::CLockFileLibre record(lockFile());
-        record.Generate(fullName);
-        return record;
+        return NSSystem::CLockFileLibre(m_file, GetParam(), fullName);
     }
 };
 
@@ -323,14 +302,14 @@ TEST_P(LockFileTakeoverTest, CreateNewDoesNotOverwriteAnExistingFile)
     const std::string before = lockFileContent();
 
     NSSystem::CLockFileLibre record = ourRecord();
-    EXPECT_FALSE(record.Save(GetParam(), NSSystem::LockFileWrite::CreateNew));
+    EXPECT_FALSE(record.Write(NSSystem::LockFileWrite::CreateNew));
     EXPECT_EQ(lockFileContent(), before);
 }
 
 TEST_P(LockFileTakeoverTest, CreateNewCreatesAMissingFile)
 {
     NSSystem::CLockFileLibre record = ourRecord(L"Jane Doe");
-    ASSERT_TRUE(record.Save(GetParam(), NSSystem::LockFileWrite::CreateNew));
+    ASSERT_TRUE(record.Write(NSSystem::LockFileWrite::CreateNew));
     EXPECT_EQ(lockFileContent().rfind("Jane Doe,", 0), 0u) << lockFileContent();
 }
 
@@ -339,29 +318,25 @@ TEST_P(LockFileTakeoverTest, SomeoneElsesLockFileIsNotTaken)
     ASSERT_TRUE(NSFile::CFileBinary::SaveToFile(lockFile(), kForeignLock));
     const std::string before = lockFileContent();
 
-    TestLocker locker(m_file);
     NSSystem::CLockFileLibre record = ourRecord();
-    EXPECT_EQ(locker.TakeLockFile(record, GetParam()), NSSystem::LockFileOwner::SomeoneElse);
-    EXPECT_TRUE(locker.m_sLockFilePath.empty());
+    EXPECT_EQ(record.Take(), NSSystem::LockFileOwner::SomeoneElse);
     EXPECT_EQ(lockFileContent(), before);
 
-    // and unlocking doesn't delete it
-    locker.Unlock();
+    // and releasing doesn't delete it
+    record.Release();
     EXPECT_EQ(lockFileContent(), before);
 }
 
 TEST_P(LockFileTakeoverTest, OurOldLockFileIsTakenAndUpdated)
 {
     NSSystem::CLockFileLibre old = ourRecord(L"Old Name");
-    ASSERT_TRUE(old.Save(GetParam(), NSSystem::LockFileWrite::CreateNew));
+    ASSERT_TRUE(old.Write(NSSystem::LockFileWrite::CreateNew));
 
-    TestLocker locker(m_file);
     NSSystem::CLockFileLibre record = ourRecord(L"New Name");
-    EXPECT_EQ(locker.TakeLockFile(record, GetParam()), NSSystem::LockFileOwner::Us);
-    EXPECT_EQ(locker.m_sLockFilePath, lockFile());
+    EXPECT_EQ(record.Take(), NSSystem::LockFileOwner::Us);
     EXPECT_EQ(lockFileContent().rfind("New Name,", 0), 0u) << lockFileContent();
 
-    locker.Unlock();
+    record.Release();
     EXPECT_FALSE(NSFile::CFileBinary::Exists(lockFile()));
 }
 
@@ -373,12 +348,31 @@ TEST_P(LockFileTakeoverTest, NoLockFileWhereNoneCanBeWritten)
     const std::string dirA = U_TO_UTF8(m_dir);
     ASSERT_EQ(chmod(dirA.c_str(), S_IRUSR | S_IXUSR), 0);
 
-    TestLocker locker(m_file);
     NSSystem::CLockFileLibre record = ourRecord();
-    EXPECT_EQ(locker.TakeLockFile(record, GetParam()), NSSystem::LockFileOwner::None);
-    EXPECT_TRUE(locker.m_sLockFilePath.empty());
+    EXPECT_EQ(record.Take(), NSSystem::LockFileOwner::None);
+    EXPECT_FALSE(record.Exists());
 
     ASSERT_EQ(chmod(dirA.c_str(), S_IRWXU), 0);
+}
+
+TEST_P(LockFileTakeoverTest, ReleaseKeepsALockFileOurOtherInstanceRewrote)
+{
+    // Release compares the bytes we wrote, not just user, host and user dir
+    NSSystem::CLockFileLibre first = ourRecord(L"First");
+    ASSERT_EQ(first.Take(), NSSystem::LockFileOwner::Us);
+
+    NSSystem::CLockFileLibre second = ourRecord(L"Second");
+    ASSERT_EQ(second.Take(), NSSystem::LockFileOwner::Us);
+
+    first.Release();
+    EXPECT_EQ(lockFileContent().rfind("Second,", 0), 0u) << lockFileContent();
+}
+
+TEST_P(LockFileTakeoverTest, UnreadableLockFileIsSomeoneElses)
+{
+    // none of its fields may be taken for ours
+    ASSERT_TRUE(NSFile::CFileBinary::SaveToFile(lockFile(), L"garbage"));
+    EXPECT_EQ(ourRecord().GetOwner(), NSSystem::LockFileOwner::SomeoneElse);
 }
 
 INSTANTIATE_TEST_SUITE_P(Access, LockFileTakeoverTest,
