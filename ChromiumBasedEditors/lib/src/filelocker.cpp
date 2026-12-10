@@ -672,6 +672,55 @@ namespace NSSystem
 		userName = NSStringExt::CConverter::GetUnicodeFromUTF16(name16.data(), (long)name16.size());
 		return true;
 	}
+	CDocumentLockFiles::CDocumentLockFiles(const std::wstring& document, LockFileAccess access, const std::wstring& fullName)
+		: m_oLibre(document, access, fullName)
+	{
+		if (CLockFileMs::IsSupported(document))
+			m_pMs.reset(new CLockFileMs(document, access, fullName));
+	}
+
+	bool CDocumentLockFiles::IsLockedBySomeoneElse() const
+	{
+		const LockFileOwner owner = m_oLibre.GetOwner();
+		if (LockFileOwner::SomeoneElse == owner)
+			return true;
+#ifdef _WIN32
+		// Office locks the document itself with a share mode, which the Windows
+		// locker checks. The owner file only names the user, and Word's is shared
+		// by other documents: ab12345678.docx and cd12345678.docx both get ~$12345678.docx.
+		return false;
+#else
+		// shortcut: the other lockers can't see Office's share mode, so any owner file
+		// counts, even one from another document with the same shortened Word name
+		// Beside our own LibreOffice lock file it's ours, e.g. left by a crash
+		return m_pMs && LockFileOwner::Us != owner && m_pMs->Exists();
+#endif
+	}
+
+	LockFileOwner CDocumentLockFiles::Take()
+	{
+		// Again, right before taking: the lockers check first, then may wait for
+		// the document itself, and an owner file can appear meanwhile.
+		// shortcut: the owner file can still appear between this check and the
+		// write below and be replaced; Office has no atomic way to claim it either.
+		if (IsLockedBySomeoneElse())
+			return LockFileOwner::SomeoneElse;
+
+		// Only an owner file beside our own stale LibreOffice lock file is ours to
+		// replace; any other may belong to Office or to another document
+		const bool wasOurs = LockFileOwner::Us == m_oLibre.GetOwner();
+		const LockFileOwner owner = m_oLibre.Take();
+		if (LockFileOwner::Us == owner && m_pMs)
+			m_pMs->Write(wasOurs ? LockFileWrite::Replace : LockFileWrite::CreateNew);
+		return owner;
+	}
+
+	void CDocumentLockFiles::Release()
+	{
+		if (m_pMs)
+			m_pMs->Release();
+		m_oLibre.Release();
+	}
 }
 
 class CHandlesMonitor
@@ -734,8 +783,8 @@ namespace NSSystem
 		{
 			if (IsUseLockFile())
 			{
-				m_pLockFile.reset(new CLockFileLibre(m_sFile, LockFileAccess::Local, m_sUserFullName));
-				if (LockFileOwner::SomeoneElse == m_pLockFile->GetOwner())
+				m_pLockFiles.reset(new CDocumentLockFiles(m_sFile, LockFileAccess::Local, m_sUserFullName));
+				if (m_pLockFiles->IsLockedBySomeoneElse())
 					return false;
 			}
 
@@ -756,9 +805,9 @@ namespace NSSystem
 				bResult = false;
 			}
 
-			if (bResult && m_pLockFile && LockFileOwner::SomeoneElse == m_pLockFile->Take())
+			if (bResult && m_pLockFiles && LockFileOwner::SomeoneElse == m_pLockFiles->Take())
 			{
-				// someone else's lock file appeared after GetOwner()
+				// someone else's lock file appeared after IsLockedBySomeoneElse()
 				Unlock();
 				return false;
 			}
@@ -780,8 +829,8 @@ namespace NSSystem
 				bResult = true;
 			}
 
-			if (m_pLockFile)
-				m_pLockFile->Release();
+			if (m_pLockFiles)
+				m_pLockFiles->Release();
 			return bResult;
 		}
 
@@ -839,7 +888,7 @@ namespace NSSystem
 			CloseHandle(hFile);
 
 			if (lockType == LockType::ltNone && IsUseLockFile() &&
-				LockFileOwner::SomeoneElse == CLockFileLibre(file).GetOwner())
+				CDocumentLockFiles(file).IsLockedBySomeoneElse())
 				return LockType::ltLocked;
 
 			return lockType;
@@ -876,13 +925,13 @@ namespace NSSystem
 		{
 			if (IsUseLockFile())
 			{
-				m_pLockFile.reset(new CLockFileLibre(m_sFile, LockFileAccess::Local, m_sUserFullName));
-				if (LockFileOwner::SomeoneElse == m_pLockFile->GetOwner())
+				m_pLockFiles.reset(new CDocumentLockFiles(m_sFile, LockFileAccess::Local, m_sUserFullName));
+				if (m_pLockFiles->IsLockedBySomeoneElse())
 					return false;
 			}
 
-			// someone else's lock file appeared after GetOwner()
-			if (m_pLockFile && LockFileOwner::SomeoneElse == m_pLockFile->Take())
+			// someone else's lock file appeared after IsLockedBySomeoneElse()
+			if (m_pLockFiles && LockFileOwner::SomeoneElse == m_pLockFiles->Take())
 				return false;
 
 			std::string sFileA = U_TO_UTF8(m_sFile);
@@ -895,8 +944,8 @@ namespace NSSystem
 
 		bool Unlock() override
 		{
-			if (m_pLockFile)
-				m_pLockFile->Release();
+			if (m_pLockFiles)
+				m_pLockFiles->Release();
 			if (-1 == m_nDescriptor)
 				return true;
 			close(m_nDescriptor);
@@ -958,7 +1007,7 @@ namespace NSSystem
 			LockType lockType = LockType::ltNone;
 
 			if (lockType == LockType::ltNone && IsUseLockFile() &&
-				LockFileOwner::SomeoneElse == CLockFileLibre(file).GetOwner())
+				CDocumentLockFiles(file).IsLockedBySomeoneElse())
 				return LockType::ltLocked;
 
 			return lockType;
@@ -980,8 +1029,8 @@ namespace NSSystem
 		{
 			if (IsUseLockFile())
 			{
-				m_pLockFile.reset(new CLockFileLibre(m_sFile, LockFileAccess::Local, m_sUserFullName));
-				if (LockFileOwner::SomeoneElse == m_pLockFile->GetOwner())
+				m_pLockFiles.reset(new CDocumentLockFiles(m_sFile, LockFileAccess::Local, m_sUserFullName));
+				if (m_pLockFiles->IsLockedBySomeoneElse())
 					return false;
 			}
 
@@ -1007,9 +1056,9 @@ namespace NSSystem
 			bResult = (0 == fcntl(m_nDescriptor, F_SETLKW, &_lock));
 #endif
 
-			if (bResult && m_pLockFile && LockFileOwner::SomeoneElse == m_pLockFile->Take())
+			if (bResult && m_pLockFiles && LockFileOwner::SomeoneElse == m_pLockFiles->Take())
 			{
-				// someone else's lock file appeared after GetOwner()
+				// someone else's lock file appeared after IsLockedBySomeoneElse()
 				Unlock();
 				return false;
 			}
@@ -1020,8 +1069,8 @@ namespace NSSystem
 
 		bool Unlock() override
 		{
-			if (m_pLockFile)
-				m_pLockFile->Release();
+			if (m_pLockFiles)
+				m_pLockFiles->Release();
 			if (-1 == m_nDescriptor)
 				return true;
 
@@ -1075,7 +1124,7 @@ namespace NSSystem
 			close(nDescriptor);
 
 			if (lockType == LockType::ltNone && IsUseLockFile() &&
-				LockFileOwner::SomeoneElse == CLockFileLibre(file).GetOwner())
+				CDocumentLockFiles(file).IsLockedBySomeoneElse())
 				return LockType::ltLocked;
 
 			return lockType;
@@ -1113,8 +1162,8 @@ namespace NSSystem
 		{
 			if (IsUseLockFile())
 			{
-				m_pLockFile.reset(new CLockFileLibre(m_sFile, LockFileAccess::Gio, m_sUserFullName));
-				if (LockFileOwner::SomeoneElse == m_pLockFile->GetOwner())
+				m_pLockFiles.reset(new CDocumentLockFiles(m_sFile, LockFileAccess::Gio, m_sUserFullName));
+				if (m_pLockFiles->IsLockedBySomeoneElse())
 					return false;
 			}
 
@@ -1146,9 +1195,9 @@ namespace NSSystem
 					g_error_free (err);
 			}
 
-			if (bResult && m_pLockFile && LockFileOwner::SomeoneElse == m_pLockFile->Take())
+			if (bResult && m_pLockFiles && LockFileOwner::SomeoneElse == m_pLockFiles->Take())
 			{
-				// someone else's lock file appeared after GetOwner()
+				// someone else's lock file appeared after IsLockedBySomeoneElse()
 				Unlock();
 				return false;
 			}
@@ -1185,8 +1234,8 @@ namespace NSSystem
 				bResult = true;
 			}
 
-			if (m_pLockFile)
-				m_pLockFile->Release();
+			if (m_pLockFiles)
+				m_pLockFiles->Release();
 			return bResult;
 		}
 
@@ -1284,7 +1333,7 @@ namespace NSSystem
 			delete pLocker;
 
 			if (lockType == LockType::ltNone && IsUseLockFile() &&
-				LockFileOwner::SomeoneElse == CLockFileLibre(file, LockFileAccess::Gio).GetOwner())
+				CDocumentLockFiles(file, LockFileAccess::Gio).IsLockedBySomeoneElse())
 				return LockType::ltLocked;
 
 			return lockType;
