@@ -675,3 +675,107 @@ TEST_F(FileLockerTest, UnlockKeepsALockFileSomeoneElseWroteWhileWeHadTheFileOpen
     ASSERT_TRUE(locker->Unlock());
     EXPECT_EQ(lockFileContent(), theirs);
 }
+
+// Both lock files together (CDocumentLockFiles), through the lockers
+
+namespace {
+
+// The user named in the document's owner file; empty if there's none
+std::wstring ownerFileUser(const std::wstring& document)
+{
+    std::wstring name;
+    NSSystem::CLockFileMs(document).ReadUserName(name);
+    return name;
+}
+
+} // namespace
+
+TEST_F(FileLockerTest, LockWritesAnOwnerFileAndUnlockRemovesIt)
+{
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file, L"Jane Doe"));
+    ASSERT_TRUE(locker->Lock());
+    EXPECT_EQ(ownerFileUser(m_file), L"Jane Doe");
+
+    ASSERT_TRUE(locker->Unlock());
+    EXPECT_FALSE(NSFile::CFileBinary::Exists(m_dir + L"/~$report.docx"));
+    EXPECT_FALSE(NSFile::CFileBinary::Exists(lockFile()));
+}
+
+TEST_F(FileLockerTest, OwnerFileWithoutALockFileLocksTheDocument)
+{
+    // Microsoft Office writes only the owner file
+    ASSERT_TRUE(NSSystem::CLockFileMs(m_file, NSSystem::LockFileAccess::Local, L"Word User")
+                    .Write(NSSystem::LockFileWrite::CreateNew));
+
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file), NSSystem::LockType::ltLocked);
+
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file));
+    EXPECT_FALSE(locker->Lock());
+    EXPECT_EQ(ownerFileUser(m_file), L"Word User");
+    EXPECT_FALSE(NSFile::CFileBinary::Exists(lockFile()));
+}
+
+TEST_F(FileLockerTest, OwnerFileBesideOurStaleLockFileIsReplaced)
+{
+    // Both left behind by our own crash
+    ASSERT_TRUE(NSSystem::CLockFileLibre(m_file, NSSystem::LockFileAccess::Local, L"Me")
+                    .Write(NSSystem::LockFileWrite::CreateNew));
+    ASSERT_TRUE(NSSystem::CLockFileMs(m_file, NSSystem::LockFileAccess::Local, L"Old Me")
+                    .Write(NSSystem::LockFileWrite::CreateNew));
+
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file), NSSystem::LockType::ltNone);
+
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file, L"Me"));
+    ASSERT_TRUE(locker->Lock());
+    EXPECT_EQ(ownerFileUser(m_file), L"Me");
+}
+
+TEST_F(FileLockerTest, FailedOwnerFileWriteStillLocks)
+{
+    if (geteuid() == 0)
+        GTEST_SKIP() << "root can write to read-only files";
+
+    // Our own stale files, but the owner file can't be rewritten
+    ASSERT_TRUE(NSSystem::CLockFileLibre(m_file).Write(NSSystem::LockFileWrite::CreateNew));
+    ASSERT_TRUE(NSSystem::CLockFileMs(m_file, NSSystem::LockFileAccess::Local, L"Old Me")
+                    .Write(NSSystem::LockFileWrite::CreateNew));
+    const std::wstring ownerFile = m_dir + L"/~$report.docx";
+    ASSERT_EQ(chmod(U_TO_UTF8(ownerFile).c_str(), S_IRUSR), 0);
+
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file, L"Me"));
+    EXPECT_TRUE(locker->Lock());
+    EXPECT_EQ(ownerFileUser(m_file), L"Old Me");
+
+    // we didn't write it, so it stays
+    ASSERT_TRUE(locker->Unlock());
+    EXPECT_TRUE(NSFile::CFileBinary::Exists(ownerFile));
+    EXPECT_FALSE(NSFile::CFileBinary::Exists(lockFile()));
+}
+
+TEST_F(FileLockerTest, UnlockKeepsAnOwnerFileSomeoneElseRewrote)
+{
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file, L"Me"));
+    ASSERT_TRUE(locker->Lock());
+
+    ASSERT_TRUE(NSSystem::CLockFileMs(m_file, NSSystem::LockFileAccess::Local, L"Word User")
+                    .Write(NSSystem::LockFileWrite::Replace));
+
+    ASSERT_TRUE(locker->Unlock());
+    EXPECT_EQ(ownerFileUser(m_file), L"Word User");
+}
+
+#if defined(_LINUX) && !defined(_MAC)
+TEST_F(FileLockerTest, GioDocumentLockFilesAreTakenAndReleased)
+{
+    // A URI, which local file calls can't open, as for e.g. an smb:// document
+    NSSystem::CDocumentLockFiles lockFiles(L"file://" + m_file, NSSystem::LockFileAccess::Gio, L"Me");
+    ASSERT_EQ(lockFiles.Take(), NSSystem::LockFileOwner::Us);
+    EXPECT_TRUE(NSFile::CFileBinary::Exists(lockFile()));
+    EXPECT_EQ(ownerFileUser(m_file), L"Me");
+    EXPECT_FALSE(lockFiles.IsLockedBySomeoneElse());
+
+    lockFiles.Release();
+    EXPECT_FALSE(NSFile::CFileBinary::Exists(lockFile()));
+    EXPECT_FALSE(NSFile::CFileBinary::Exists(m_dir + L"/~$report.docx"));
+}
+#endif
