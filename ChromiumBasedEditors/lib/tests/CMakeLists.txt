@@ -69,6 +69,21 @@ add_core_gtest(
 target_include_directories(ascdocumentscore_touchtracker_test PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/../qt_wrapper/src)
 
+# Which video frame becomes a poster (qt_wrapper/src/posterframe.cpp); Qt Gui
+# only, no Qt Multimedia
+add_core_gtest(
+    NAME    ascdocumentscore_posterframe_test
+    SOURCES ${CMAKE_CURRENT_LIST_DIR}/posterframe_test.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/../qt_wrapper/src/posterframe.cpp
+    LIBS    Qt${QT_VERSION_MAJOR}::Gui
+    GTEST_MAIN
+)
+target_include_directories(ascdocumentscore_posterframe_test PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/../qt_wrapper/src)
+# Run from the build tree, where Qt isn't copied next to the suite: let CMake
+# add the linked libraries' directories, Qt's included, to the RPATH.
+set_target_properties(ascdocumentscore_posterframe_test PROPERTIES BUILD_WITH_INSTALL_RPATH OFF)
+
 # The character the Wayland key forwarding in qt_wrapper/src/qcefview.cpp types.
 # Has its own main(), which starts a QGuiApplication.
 add_core_gtest(
