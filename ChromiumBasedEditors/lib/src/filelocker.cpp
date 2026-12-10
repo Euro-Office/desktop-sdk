@@ -43,6 +43,8 @@
 #include <chrono>
 #include <sstream>
 #include <iomanip>
+#include <vector>
+#include <cwctype>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -64,6 +66,7 @@
 #include <fcntl.h>
 #include <pwd.h>
 #include <sys/types.h>
+#include <sys/stat.h>
 #include <limits.h>
 
 #ifndef HOST_NAME_MAX
@@ -73,6 +76,7 @@
 
 #include "../../../../core/DesktopEditor/common/SystemUtils.h"
 #include "../../../../core/DesktopEditor/common/StringBuilder.h"
+#include "../../../../core/DesktopEditor/common/StringExt.h"
 
 #if defined(_LINUX) && !defined(_MAC)
 #include <gio/gio.h>
@@ -189,7 +193,7 @@ namespace NSSystem
 	namespace
 	{
 		// Writes a lock file; with LockFileWrite::CreateNew fails if it already exists
-		// (atomically, so two apps can't both create it). Hidden on Windows.
+		// (atomically, so two apps can't both create it). Hidden on Windows and macOS.
 		bool WriteLockFile(const std::wstring& path, const BYTE* data, size_t size, LockFileAccess access, LockFileWrite mode)
 		{
 			if (LockFileAccess::Gio == access)
@@ -240,6 +244,13 @@ namespace NSSystem
 			int fd = open(sPathA.c_str(), flags, 0666);
 			if (-1 == fd)
 				return false;
+
+#ifdef _MAC
+			// Finder hides dot files, but not "~$" owner files
+			struct stat st;
+			if (0 == fstat(fd, &st))
+				fchflags(fd, st.st_flags | UF_HIDDEN);
+#endif
 
 			bool result = true;
 			size_t written = 0;
@@ -326,6 +337,8 @@ namespace NSSystem
 	bool CLockFile::Write(LockFileWrite mode)
 	{
 		const std::string content = Serialize();
+		if (m_sPath.empty() || content.empty())
+			return false;
 		if (!WriteLockFile(m_sPath, (const BYTE*)content.c_str(), content.length(), m_eAccess, mode))
 			return false;
 		m_sWritten = content;
@@ -512,6 +525,152 @@ namespace NSSystem
 		if (LockFileOwner::Us == owner)
 			Write(LockFileWrite::Replace);
 		return owner;
+	}
+	namespace
+	{
+		// Formats that both Euro-Office saves back in place and LibreOffice writes
+		// owner files for, by the Microsoft Office application that opens them
+		MSOAppType GetMSOAppType(const std::wstring& document)
+		{
+			std::wstring name = NSFile::GetFileName(document);
+			std::wstring::size_type posDot = name.rfind(L'.');
+			if (std::wstring::npos == posDot)
+				return MSOAppType::None;
+
+			std::wstring ext = name.substr(posDot + 1);
+			for (wchar_t& c : ext)
+				c = (wchar_t)std::towlower(c);
+
+			if (L"docx" == ext || L"rtf" == ext || L"odt" == ext)
+				return MSOAppType::Word;
+			if (L"xlsx" == ext || L"ods" == ext)
+				return MSOAppType::Excel;
+			if (L"pptx" == ext || L"odp" == ext)
+				return MSOAppType::PowerPoint;
+			return MSOAppType::None;
+		}
+
+		// Owner files store UTF-16 units (wchar_t is UTF-32 outside Windows)
+		std::vector<unsigned short> ToUtf16(const std::wstring& text)
+		{
+			unsigned int length = 0;
+			std::unique_ptr<unsigned short[]> text16(NSStringExt::CConverter::GetUtf16FromUnicode(text, length));
+			if (!text16)
+				return std::vector<unsigned short>();
+			return std::vector<unsigned short>(text16.get(), text16.get() + length);
+		}
+	}
+
+	bool CLockFileMs::IsSupported(const std::wstring& document)
+	{
+		return MSOAppType::None != GetMSOAppType(document);
+	}
+
+	CLockFileMs::CLockFileMs(const std::wstring& document, LockFileAccess access, const std::wstring& userName)
+		: CLockFile(L"", access), m_eApp(GetMSOAppType(document)), m_sUserName(userName.empty() ? LoginName() : userName)
+	{
+		if (MSOAppType::None == m_eApp)
+			return;
+
+		std::wstring sFilename = DocumentName(document, access);
+
+		// Word drops the first characters of longer names: 2 if the name without
+		// its extension has 8 or more UTF-16 units, 1 if it has exactly 7
+		if (MSOAppType::Word == m_eApp)
+		{
+			const std::vector<unsigned short> name16 = ToUtf16(sFilename);
+			const size_t baseLength = ToUtf16(sFilename.substr(0, sFilename.rfind(L'.'))).size();
+
+			const size_t drop = (baseLength >= 8) ? 2 : ((baseLength == 7) ? 1 : 0);
+			if (drop > 0)
+				sFilename = NSStringExt::CConverter::GetUnicodeFromUTF16(name16.data() + drop, (long)(name16.size() - drop));
+		}
+
+		m_sPath = PathNextTo(document, access, L"~$" + sFilename);
+	}
+
+	std::string CLockFileMs::Serialize() const
+	{
+		std::vector<unsigned short> name16 = ToUtf16(m_sUserName);
+		if (MSOAppType::None == m_eApp || name16.empty())
+			return std::string();
+		if (name16.size() > (size_t)MaxUserNameLength)
+			name16.resize(MaxUserNameLength);
+
+		const char nameLength = (char)name16.size();
+
+		// Word: 162 bytes, zero padding.
+		// Excel and PowerPoint: 165 bytes, space padding, the UTF-16 name one byte later.
+		std::string data(MSOAppType::Word == m_eApp ? 162 : 165, '\0');
+
+		// Byte 0: length; from byte 1: the name, one byte per character (low byte only, as LibreOffice does)
+		data[0] = nameLength;
+		for (size_t i = 0; i < name16.size(); ++i)
+			data[1 + i] = (char)(name16[i] & 0xFF);
+
+		size_t pos = 0;
+		if (MSOAppType::Word == m_eApp)
+		{
+			data[54] = nameLength;
+			pos = 56;
+		}
+		else
+		{
+			size_t fill = 1 + name16.size();
+			if (MSOAppType::PowerPoint == m_eApp)
+				data[fill++] = 0;
+			for (; fill <= 54; ++fill)
+				data[fill] = 0x20;
+
+			data[55] = nameLength;
+			pos = 57;
+		}
+
+		// The name again, as UTF-16LE
+		for (size_t i = 0; i < name16.size(); ++i)
+		{
+			data[pos++] = (char)(name16[i] & 0xFF);
+			data[pos++] = (char)(name16[i] >> 8);
+		}
+
+		if (MSOAppType::Word != m_eApp)
+		{
+			for (; pos + 1 < data.size(); pos += 2)
+				data[pos] = 0x20;
+		}
+		return data;
+	}
+
+	bool CLockFileMs::ReadUserName(std::wstring& userName) const
+	{
+		std::string content;
+		if (m_sPath.empty() || !ReadLockFile(m_sPath, m_eAccess, content))
+			return false;
+
+		// Word files are 162 bytes, Excel and PowerPoint files 165
+		if (content.size() < 162)
+			return false;
+		const BYTE* data = (const BYTE*)content.data();
+
+		if (data[0] < 1 || data[0] > MaxUserNameLength)
+			return false;
+
+		// The UTF-16 length is at byte 54 (Word) or 55 (Excel, PowerPoint: byte 54 is
+		// then a padding space, and the bytes before it aren't both zero)
+		size_t pos = 54;
+		if (0x20 == data[pos] && (0 != data[pos - 1] || 0 != data[pos - 2]))
+			++pos;
+
+		const size_t nameLength = data[pos];
+		if (nameLength < 1 || nameLength > (size_t)MaxUserNameLength)
+			return false;
+
+		std::vector<unsigned short> name16(nameLength);
+		for (size_t i = 0; i < nameLength; ++i)
+			name16[i] = (unsigned short)(data[pos + 2 + 2 * i] | (data[pos + 3 + 2 * i] << 8));
+
+		userName = NSStringExt::CConverter::GetUnicodeFromUTF16(name16.data(), (long)name16.size());
+		return true;
 	}
 }
 
