@@ -239,6 +239,21 @@ TEST_F(FileLockerTest, ReadOnlyFileIsReportedAsReadOnly)
     EXPECT_EQ(access(fileA.c_str(), W_OK), 0);
 }
 
+TEST_F(FileLockerTest, WritableFileThatWontOpenForWritingIsLocked)
+{
+    // On an SMB share Word's share mode does this to a document it has open;
+    // a folder passes access(W_OK) and won't open for writing either
+    const std::wstring folder = m_dir + L"/open-in-word.docx";
+    ASSERT_TRUE(NSDirectory::CreateDirectory(folder));
+
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(folder), NSSystem::LockType::ltLocked);
+}
+
+TEST_F(FileLockerTest, MissingFileIsNotLocked)
+{
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_dir + L"/missing.docx"), NSSystem::LockType::ltNone);
+}
+
 // Microsoft Office owner files ("~$<name>"), see CLockFileMs
 
 namespace {
