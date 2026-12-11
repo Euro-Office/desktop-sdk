@@ -40,6 +40,15 @@ if(UNIX)
     endif()
 endif()
 
+# CA certificates added to the Linux system trust store (header-only)
+if(UNIX AND NOT APPLE)
+    add_core_gtest(
+        NAME    ascdocumentscore_localcacerts_test
+        SOURCES ${CMAKE_CURRENT_LIST_DIR}/localcacerts_test.cpp
+        GTEST_MAIN
+    )
+endif()
+
 # The key and certificate files are in data/certificate
 add_core_gtest(
     NAME    ascdocumentscore_certificatecheck_test
