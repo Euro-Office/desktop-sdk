@@ -42,6 +42,7 @@
 #define FILELOCKER_H
 
 #include <iostream>
+#include <memory>
 #include "../../../../core/DesktopEditor/common/Directory.h"
 #include "../../../../core/DesktopEditor/common/Types.h"
 
@@ -55,46 +56,166 @@ namespace NSSystem
 		ltNosafe   = 0x04
 	};
 
-	class CLockFileTemp
+	// How a lock file is accessed: as a local file, or through GIO (files that
+	// aren't local on Linux, e.g. on a network share opened through GVfs)
+	enum class LockFileAccess
 	{
+		Local = 0,
+		Gio   = 1
+	};
+
+	// What to do when a lock file already exists
+	enum class LockFileWrite
+	{
+		CreateNew,	// fail (atomically) if it exists
+		Replace		// overwrite it
+	};
+
+	// Who holds a lock file
+	enum class LockFileOwner
+	{
+		None,		// nobody: there is no lock file
+		Us,
+		SomeoneElse
+	};
+
+	// One lock file next to a document. It remembers what it wrote, so it
+	// removes only a file that is still its own.
+	class CLockFile
+	{
+	public:
+		virtual ~CLockFile() = default;
+
+		const std::wstring& GetPath() const;
+		bool Exists() const;
+		// Writes Serialize() and remembers the bytes if that succeeds
+		bool Write(LockFileWrite mode);
+		// Removes the file if it still holds the bytes we wrote: someone may have
+		// taken the lock over while we had the document open
+		void Release();
+
+	protected:
+		CLockFile(const std::wstring& path, LockFileAccess access);
+
+		virtual std::string Serialize() const = 0;
+
+		// The document's file name, or its GIO display name
+		static std::wstring DocumentName(const std::wstring& document, LockFileAccess access);
+		// The path of the file called name in the document's folder. Through GIO it's
+		// a URI built by GIO, so a '#' or a space in name is escaped.
+		static std::wstring PathNextTo(const std::wstring& document, LockFileAccess access, const std::wstring& name);
+		// The user's login name, the fallback for an empty display name
+		static std::wstring LoginName();
+
+		std::wstring   m_sPath;
+		LockFileAccess m_eAccess;
+		std::string    m_sWritten;	// empty until Write() succeeds
+	};
+
+	// The LibreOffice lock file ".~lock.<name>#"
+	class CLockFileLibre : public CLockFile
+	{
+	public:
+		// fullName: display name of the user; if empty, the login name is used
+		CLockFileLibre(const std::wstring& document, LockFileAccess access = LockFileAccess::Local, const std::wstring& fullName = L"");
+
+		// Who holds the lock file there now: same user, host and user dir as us?
+		LockFileOwner GetOwner() const;
+		// Writes our lock file, without overwriting someone else's, and returns who
+		// holds it afterwards. Us: written, or our own old one refreshed. None: no lock
+		// file can be written here (e.g. a read-only folder). SomeoneElse: theirs is
+		// left as it is.
+		LockFileOwner Take();
+
+	protected:
+		std::string Serialize() const override;
+
 	private:
+		void Generate(const std::wstring& sFullName);
+		void Load();
+		bool IsEqual(const CLockFileLibre& lock) const;
+
 		// Shown by LibreOffice as "locked by"; not part of the ownership check (see IsEqual)
 		std::string m_full_name;
 		std::string m_user;
 		std::string m_host;
 		std::string m_date;
 		std::string m_user_dir;
+	};
 
-		std::wstring m_file;
+	// Which Microsoft Office application's owner file layout a document gets
+	enum class MSOAppType
+	{
+		None,
+		Word,
+		Excel,
+		PowerPoint
+	};
 
+	// Microsoft Office's owner file "~$<name>" next to the document, holding the
+	// name of the user who has it open. Byte layout as in LibreOffice's
+	// svl/source/misc/msodocumentlockfile.cxx.
+	class CLockFileMs : public CLockFile
+	{
 	public:
-		CLockFileTemp(const std::wstring& file);
-		~CLockFileTemp();
-		CLockFileTemp(const CLockFileTemp& file);
-		CLockFileTemp& operator=(const CLockFileTemp& file);
+		// The user name is cut to this many UTF-16 units
+		static const int MaxUserNameLength = 52;
 
+		// Whether the document's format gets an owner file; if not, Write() fails
+		static bool IsSupported(const std::wstring& document);
+
+		// userName: display name of the user; if empty, the login name is used
+		CLockFileMs(const std::wstring& document, LockFileAccess access = LockFileAccess::Local, const std::wstring& userName = L"");
+
+		// Reads the user name from the owner file there now
+		bool ReadUserName(std::wstring& userName) const;
+
+	protected:
+		std::string Serialize() const override;
+
+	private:
+		MSOAppType   m_eApp;
+		std::wstring m_sUserName;
+	};
+
+	// The lock files of one document, and the rules that combine them. The
+	// LibreOffice lock file alone says whose they are: the owner file has only a
+	// name, which other users on other computers may share.
+	class CDocumentLockFiles
+	{
 	public:
-		// sFullName: display name of the user; if empty, the login name is used
-		void Generate(const std::wstring& sFullName = L"");
-		void Save(int type = 0);
-		void Load();
-		bool IsEqual(const CLockFileTemp& lock);
+		// fullName: display name of the user; if empty, the login name is used
+		CDocumentLockFiles(const std::wstring& document, LockFileAccess access = LockFileAccess::Local, const std::wstring& fullName = L"");
 
-		std::wstring GetPath();
+		// The LibreOffice lock file is someone else's, OR (outside Windows, where
+		// Office's share mode isn't seen) an owner file is there without a
+		// LibreOffice lock file of ours (e.g. Microsoft Office has it open)
+		bool IsLockedBySomeoneElse() const;
+		// Takes the LibreOffice lock file (see CLockFileLibre::Take), and only once
+		// it's ours writes the owner file, replacing only one of ours. A failed owner
+		// file doesn't fail the lock, as in LibreOffice.
+		LockFileOwner Take();
+		// The owner file first, so it never sits without our LibreOffice lock file
+		void Release();
+
+	private:
+		CLockFileLibre               m_oLibre;
+		std::unique_ptr<CLockFileMs> m_pMs;	// null if the format gets no owner file
 	};
 
 	class CFileLocker
 	{
 	public:
 		std::wstring m_sFile;
-		std::wstring m_sLockFilePath;
 		std::wstring m_sUserFullName;
 
+	protected:
+		// Our lock files, set by Lock() and released by Unlock(); null if lock files aren't used
+		std::unique_ptr<CDocumentLockFiles> m_pLockFiles;
+
+	public:
 		CFileLocker(const std::wstring& file, const std::wstring& fullName = L"");
 		virtual ~CFileLocker();
-
-		static CLockFileTemp CheckLockFilePath(const std::wstring& file, const int& flags = 0, const std::wstring& fullName = L"");
-		virtual void DeleteLockFile();
 
 		virtual bool Lock()   = 0;
 		virtual bool Unlock() = 0;
