@@ -24,3 +24,9 @@ path = [
 ]
 SPDX-FileCopyrightText = "Ascensio System SIA"
 SPDX-License-Identifier = "AGPL-3.0-only"
+
+# Build output of the AI agent plugin (vite + Tailwind from src/), minified, can't hold our notice
+[[annotations]]
+path = "ChromiumBasedEditors/plugins/ai-agent/deploy/*/index.css"
+SPDX-FileCopyrightText = ["Ascensio System SIA", "Euro-Office contributors"]
+SPDX-License-Identifier = "AGPL-3.0-only"
