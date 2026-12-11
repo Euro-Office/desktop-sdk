@@ -39,7 +39,7 @@
  */
 
 #include "./../include/qcefview.h"
-#include "cefframefit.h"
+#include "cefframepaint.h"
 #include "keyeventcharacter.h"
 #include "imecomposition.h"
 #include <cstdio>
@@ -1068,24 +1068,6 @@ void QCefView::SetCursorCustom(const void* buffer, int width, int height, int ho
 	setCursor(cursor);
 }
 
-// Draws a CEF off-screen frame (physical pixels, rendered for
-// (int)(logical size * dpr)) into a widget of the given logical size.
-static void DrawCefFrame(QPainter& painter, const QImage& frame, const QSize& size, qreal dpr, const QColor& background)
-{
-	QRectF source(0, 0, frame.width(), frame.height());
-	QRectF target(0, 0, size.width(), size.height());
-
-	// A frame that fits the widget is stretched over all of it, so no edge
-	// column stays unpainted at fractional scales. During a resize CEF lags
-	// behind by a frame or more; draw that stale frame unscaled and fill the
-	// rest, instead of stretching it to the new size.
-	if (!CefFrameFitsWidget(frame.width(), frame.height(), size.width(), size.height(), dpr)) {
-		painter.fillRect(target, background);
-		target.setSize(QSizeF(frame.width() / dpr, frame.height() / dpr));
-	}
-	painter.drawImage(target, frame, source);
-}
-
 QCefGLWidget::QCefGLWidget(QWidget* parent)
 	: QOpenGLWidget(parent)
 {
@@ -1108,15 +1090,15 @@ void QCefGLWidget::SetFrame(const QImage& image)
 
 void QCefGLWidget::paintGL()
 {
-	if (m_frame.isNull())
-		return;
-
 	QColor background = Qt::white;
 	if (QCefView* view = qobject_cast<QCefView*>(parentWidget()))
 		background = QColor(view->backgroundR, view->backgroundG, view->backgroundB);
 
+	// Also before CEF delivers its first frame: an overlay that paints nothing
+	// stays transparent, and in the translucent main window (custom title bar)
+	// the desktop shows through between the title bar and the status bar.
 	QPainter painter(this);
-	DrawCefFrame(painter, m_frame, size(), devicePixelRatioF(), background);
+	PaintCefFrame(painter, m_frame, size(), devicePixelRatioF(), background);
 }
 
 void QCefView::OnPaint(const void* buffer, int width, int height)
@@ -1157,9 +1139,11 @@ void QCefView::FlushDirtyWaylandViews()
 
 void QCefView::paintEvent(QPaintEvent* event)
 {
-	if (m_isWayland && !m_imageBuffer.isNull()) {
+	if (m_isWayland) {
+		// Backdrop behind the GL overlay; see QCefGLWidget::paintGL for why
+		// it must stay opaque before the first frame too.
 		QPainter painter(this);
-		DrawCefFrame(painter, m_imageBuffer, size(), devicePixelRatioF(),
+		PaintCefFrame(painter, m_imageBuffer, size(), devicePixelRatioF(),
 			QColor(backgroundR, backgroundG, backgroundB));
 		return;
 	}

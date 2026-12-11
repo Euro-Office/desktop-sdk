@@ -27,7 +27,8 @@ HEADERS += \
     $$PWD/include/qascapplicationmanager.h \
     $$PWD/include/qdpichecker.h \
     $$PWD/src/keyeventcharacter.h \
-    $$PWD/src/imecomposition.h
+    $$PWD/src/imecomposition.h \
+    $$PWD/src/cefframepaint.h
 
 SOURCES += \
     $$PWD/src/qcefview.cpp \
@@ -38,7 +39,8 @@ SOURCES += \
     $$PWD/src/qascapplicationmanager.cpp \
     $$PWD/src/qdpichecker.cpp \
     $$PWD/src/keyeventcharacter.cpp \
-    $$PWD/src/imecomposition.cpp
+    $$PWD/src/imecomposition.cpp \
+    $$PWD/src/cefframepaint.cpp
 
 core_windows {
     LIBS += -luser32

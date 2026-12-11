@@ -75,6 +75,8 @@ target_sources(qtascdocumentscore PRIVATE
     src/keyeventcharacter.cpp
     src/imecomposition.h
     src/imecomposition.cpp
+    src/cefframepaint.h
+    src/cefframepaint.cpp
 )
 
 target_link_libraries(qtascdocumentscore PRIVATE
