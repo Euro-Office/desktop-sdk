@@ -1112,9 +1112,11 @@ namespace NSSystem
 				return lockType;
 			}
 
+			// Writable, yet it won't open for writing: e.g. on an SMB share Word's
+			// share mode denies it. It can't be saved in place either.
 			int nDescriptor = open(sFileA.c_str(), O_RDWR | O_EXCL);
 			if (-1 == nDescriptor)
-				return LockType::ltNone;
+				return (ENOENT == errno) ? LockType::ltNone : LockType::ltLocked;
 
 			struct flock _lock;
 			memset(&_lock, 0, sizeof(_lock));
