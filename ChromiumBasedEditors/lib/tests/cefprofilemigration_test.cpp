@@ -69,6 +69,47 @@ TEST_F(CefProfileMigrationTest, MovesProfileDataIntoDefault)
 	EXPECT_FALSE(fs::exists(root / "Cookies"));
 }
 
+TEST_F(CefProfileMigrationTest, MovesWindowsNetworkDirectory)
+{
+	// Windows keeps the cookies in "Network" instead of the profile root.
+	touch(root / "Local Storage" / "leveldb" / "CURRENT");
+	touch(root / "Network" / "Cookies", "cookies");
+	touch(root / "Network" / "TransportSecurity");
+
+	EXPECT_EQ(migrate(), 2);
+
+	EXPECT_EQ(read(root / "Default" / "Network" / "Cookies"), "cookies");
+	EXPECT_TRUE(fs::exists(root / "Default" / "Network" / "TransportSecurity"));
+	EXPECT_FALSE(fs::exists(root / "Network"));
+}
+
+TEST_F(CefProfileMigrationTest, FinishesInterruptedMigration)
+{
+	// A previous start moved "Local Storage" and was stopped before the rest.
+	touch(root / "Default.migrating" / "Local Storage" / "leveldb" / "CURRENT", "portals");
+	touch(root / "Cookies", "cookies");
+
+	EXPECT_EQ(migrate(), 1);
+
+	EXPECT_EQ(read(root / "Default" / "Local Storage" / "leveldb" / "CURRENT"), "portals");
+	EXPECT_EQ(read(root / "Default" / "Cookies"), "cookies");
+	EXPECT_FALSE(fs::exists(root / "Default.migrating"));
+	EXPECT_FALSE(fs::exists(root / "Cookies"));
+}
+
+#ifndef _WIN32
+TEST_F(CefProfileMigrationTest, DefaultIsPrivate)
+{
+	touch(root / "Local Storage" / "leveldb" / "CURRENT");
+
+	migrate();
+
+	const auto perms = fs::status(root / "Default").permissions();
+	EXPECT_EQ(perms & (fs::perms::group_all | fs::perms::others_all), fs::perms::none);
+	EXPECT_EQ(perms & fs::perms::owner_all, fs::perms::owner_all);
+}
+#endif
+
 TEST_F(CefProfileMigrationTest, LeavesGlobalDataAndCachesInRoot)
 {
 	touch(root / "Local Storage" / "leveldb" / "CURRENT");
@@ -100,6 +141,7 @@ TEST_F(CefProfileMigrationTest, FreshInstallCreatesNothing)
 {
 	EXPECT_EQ(migrate(), 0);
 	EXPECT_FALSE(fs::exists(root / "Default"));
+	EXPECT_FALSE(fs::exists(root / "Default.migrating"));
 }
 
 TEST_F(CefProfileMigrationTest, MissingRootIsHarmless)
