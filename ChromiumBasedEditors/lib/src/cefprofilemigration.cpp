@@ -27,6 +27,8 @@ namespace
 		L"Cookies-journal",
 		L"Network Persistent State",
 		L"TransportSecurity",
+		L"Network", // Windows keeps the cookies here
+
 	};
 }
 
@@ -40,15 +42,28 @@ namespace NSCefProfileMigration
 		std::error_code ec;
 		const fs::path root(rootCachePath);
 		const fs::path profile = root / L"Default";
+		// Renamed to "Default" at the end, so an interrupted run is resumed.
+		const fs::path staging = root / L"Default.migrating";
 
 		if (fs::exists(profile, ec) || ec)
 			return 0;
-		// Nothing of the old layout: a fresh install, let Chromium create it.
-		if (!fs::exists(root / L"Local Storage", ec) && !fs::exists(root / L"Cookies", ec))
-			return 0;
 
-		if (!fs::create_directories(profile, ec) || ec)
+		const bool resuming = fs::exists(staging, ec);
+		if (ec)
 			return 0;
+		if (!resuming)
+		{
+			// Nothing of the old layout: a fresh install, let Chromium create it.
+			if (!fs::exists(root / L"Local Storage", ec) && !fs::exists(root / L"Cookies", ec) &&
+				!fs::exists(root / L"Network", ec))
+				return 0;
+
+			if (!fs::create_directories(staging, ec) || ec)
+				return 0;
+#ifndef _WIN32
+			fs::permissions(staging, fs::perms::owner_all, ec);
+#endif
+		}
 
 		int moved = 0;
 		for (const wchar_t* name : kProfileEntries)
@@ -57,10 +72,13 @@ namespace NSCefProfileMigration
 			if (!fs::exists(from, ec))
 				continue;
 			// Same directory, so a rename: cheap, and atomic per entry.
-			fs::rename(from, profile / name, ec);
+			fs::rename(from, staging / name, ec);
 			if (!ec)
 				++moved;
 		}
+
+		// Even if an entry failed, else Chromium would create an empty "Default".
+		fs::rename(staging, profile, ec);
 		return moved;
 	}
 }
