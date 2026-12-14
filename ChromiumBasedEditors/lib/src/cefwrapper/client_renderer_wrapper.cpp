@@ -65,6 +65,7 @@
 #include "../crypto_mode.h"
 #include "../../../../../core/DesktopEditor/common/CalculatorCRC32.h"
 #include "./client_renderer_params.h"
+#include "../openbinaryasnew.h"
 #include "../../../../../core/Common/3dParty/openssl/common/common_openssl.h"
 #include "../../../../../core/OfficeCryptReader/source/ECMACryptFile.h"
 
@@ -4398,7 +4399,7 @@ window.AscDesktopEditor.CallInFrame(\"" +
 			{
 				CefRefPtr<CefProcessMessage> message = CefProcessMessage::Create("on_open_binary_as_new");
 
-				std::wstring sLocalDir = m_sCryptDocumentFolder;
+				std::wstring sLocalDir = NSOpenBinaryAsNew::GetDocumentFolder(m_sCryptDocumentFolder, m_sLocalFileFolderWithoutFile);
 				if (!sLocalDir.empty())
 				{
 					std::string sContent = arguments[0]->GetStringValue().ToString();
