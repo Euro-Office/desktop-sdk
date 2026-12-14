@@ -65,6 +65,7 @@
 #include "../crypto_mode.h"
 #include "../../../../../core/DesktopEditor/common/CalculatorCRC32.h"
 #include "./client_renderer_params.h"
+#include "../openbinaryasnew.h"
 #include "../../../../../core/Common/3dParty/openssl/common/common_openssl.h"
 #include "../../../../../core/OfficeCryptReader/source/ECMACryptFile.h"
 
@@ -4396,30 +4397,16 @@ window.AscDesktopEditor.CallInFrame(\"" +
 			}
 			else if (name == "OpenBinaryAsNewFile" || name == "OpenWorkbook")
 			{
-				CefRefPtr<CefProcessMessage> message = CefProcessMessage::Create("on_open_binary_as_new");
+				std::wstring sLocalDir = NSOpenBinaryAsNew::GetDocumentFolder(m_sCryptDocumentFolder, m_sLocalFileFolderWithoutFile);
+				int nBinary = arguments.empty() ? 0 : NSOpenBinaryAsNew::WriteBinary(sLocalDir, arguments[0]->GetStringValue().ToString());
 
-				std::wstring sLocalDir = m_sCryptDocumentFolder;
-				if (!sLocalDir.empty())
+				// Without the binary the new tab would show the whole source document
+				if (0 != nBinary)
 				{
-					std::string sContent = arguments[0]->GetStringValue().ToString();
-					BYTE* pDataDst = NULL;
-					int nLenDst = 0;
-
-					NSFile::CBase64Converter::Decode(sContent.c_str(), sContent.length(), pDataDst, nLenDst);
-
-					std::wstring sFile = sLocalDir + L"/EditorForAsLocal.bin";
-					if (NSFile::CFileBinary::Exists(sFile))
-						NSFile::CFileBinary::Remove(sFile);
-
-					NSFile::CFileBinary oFileWithChanges;
-					oFileWithChanges.CreateFileW(sFile);
-					oFileWithChanges.WriteFile(pDataDst, nLenDst);
-					oFileWithChanges.CloseFile();
-
-					RELEASEARRAYOBJECTS(pDataDst);
+					CefRefPtr<CefProcessMessage> message = CefProcessMessage::Create("on_open_binary_as_new");
+					message->GetArgumentList()->SetInt(0, nBinary);
+					SEND_MESSAGE_TO_BROWSER_PROCESS(message);
 				}
-
-				SEND_MESSAGE_TO_BROWSER_PROCESS(message);
 				return true;
 			}
 			else if (name == "onFileLockedClose")
