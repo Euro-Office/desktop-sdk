@@ -198,6 +198,7 @@ set(ASCDOCUMENTSCORE_HEADERS
     "${CMAKE_CURRENT_SOURCE_DIR}/include/applicationmanager_events.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/applicationmanager_p.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/filelocker.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cefprofilemigration.h"
     #"${CMAKE_CURRENT_SOURCE_DIR}/src/nativeviewer.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/plugins.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/providers.h"
@@ -223,6 +224,7 @@ set(ASCDOCUMENTSCORE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/keychain.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/filelocker.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/certificatecheck.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cefprofilemigration.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/portalauthorization.cpp"
     "${CORE_ROOT_DIR}/Common/OfficeFileFormatChecker2.cpp"
     "${CORE_ROOT_DIR}/Common/3dParty/pole/pole.cpp"
@@ -610,7 +612,10 @@ elseif(LINUX)
     )
     # Extra Linux dependencies defined in ascdocumentscore_helper.pro
     target_link_libraries(editors_helper PRIVATE 
-        graphics kernel kernel_network UnicodeConverter cef
+        graphics kernel kernel_network UnicodeConverter
+        # libcef must be a direct dependency loaded before libc: its localtime
+        # interceptor finds libc via dlsym(RTLD_NEXT) and deadlocks otherwise.
+        "-Wl,--push-state,--no-as-needed" cef "-Wl,--pop-state"
     )
 elseif(APPLE)
     target_link_options(editors_helper PRIVATE

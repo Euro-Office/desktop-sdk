@@ -1273,6 +1273,20 @@ public:
 
 	CefRefPtr<CefBrowser> GetBrowser() const;
 
+	// The user name the app passes to the editors as "username=" in the additional URL params
+	// (the name set in the app's settings, or the OS user's name). Empty if the app passes none.
+	std::wstring GetAppUserName()
+	{
+		std::wstring sValue = NSUrlParse::GetUrlValue(m_pManager->m_pInternal->m_sAdditionalUrlParams, L"username");
+		if (sValue.empty())
+			return L"";
+
+		// Windows/Linux percent-encode the value (QUrl::toPercentEncoding), macOS passes it raw.
+		// No UU_REPLACE_PLUS_WITH_SPACE: Qt encodes '+' as %2B and macOS may pass a real '+'.
+		int nFlag = UU_SPACES | UU_PATH_SEPARATORS | UU_URL_SPECIAL_CHARS_EXCEPT_PATH_SEPARATORS;
+		return CefURIDecode(sValue, false, static_cast<cef_uri_unescape_rule_t>(nFlag)).ToWString();
+	}
+
 	void CheckLockLocalFile()
 	{
 		if (!m_oLocalInfo.m_oInfo.m_bIsSaved)
@@ -1284,7 +1298,7 @@ public:
 				RELEASEOBJECT(m_pLocalFileLocker);
 
 			if (!m_pLocalFileLocker)
-				m_pLocalFileLocker = new NSSystem::CLocalFileLocker(m_oLocalInfo.m_oInfo.m_sFileSrc);
+				m_pLocalFileLocker = new NSSystem::CLocalFileLocker(m_oLocalInfo.m_oInfo.m_sFileSrc, GetAppUserName());
 		}
 	}
 	void CheckLockRecoveryFile()
