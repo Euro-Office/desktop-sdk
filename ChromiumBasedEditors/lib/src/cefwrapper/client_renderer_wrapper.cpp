@@ -5962,7 +5962,7 @@ else if (window.editor) window.editor.asc_nativePrint(undefined, undefined";
 					bool bIsSaved = message->GetArgumentList()->GetBool(2);
 
 					std::wstring sSignatures = message->GetArgumentList()->GetString(3).ToWString();
-					bool bIsLockedFile = message->GetArgumentList()->GetInt(4);
+					NSSystem::LockType eLockType = static_cast<NSSystem::LockType>(message->GetArgumentList()->GetInt(4));
 					NSStringUtils::string_replace(sSignatures, L"\"", L"\\\"");
 
 					if (bIsSaved)
@@ -6015,12 +6015,12 @@ else if (window.editor) window.editor.asc_nativePrint(undefined, undefined";
 						}
 					}
 
-					if (bIsLockedFile)
+					if (NSSystem::LockType::ltNone != eLockType)
 					{
 						_frame->ExecuteJavaScript(
 							"(function(){var _editor = window[\"editor\"]; if (!_editor && window[\"Asc\"]) _editor = window[\"Asc\"][\"editor\"]; if (_editor && _editor.asc_setLocalRestrictions) "
 							"_editor.asc_setLocalRestrictions(" +
-								std::to_string(bIsLockedFile) + ", true);})();",
+								std::to_string(static_cast<int>(eLockType)) + ", true);})();",
 							_frame->GetURL(), 0);
 					}
 
