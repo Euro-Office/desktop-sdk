@@ -667,9 +667,9 @@ namespace NSSystem
 			}
 		}
 
-		static NSSystem::LockType IsLocked(const::std::wstring& sFile)
+		static NSSystem::LockType IsLocked(const::std::wstring& sFile, std::wstring* pOwner = nullptr)
 		{
-			return CFileLocker::IsLocked(sFile);
+			return CFileLocker::IsLocked(sFile, pOwner);
 		}
 
 		std::wstring GetFileLocked()
