@@ -254,6 +254,94 @@ TEST_F(FileLockerTest, MissingFileIsNotLocked)
     EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_dir + L"/missing.docx"), NSSystem::LockType::ltNone);
 }
 
+// The lock holder's name, as IsLocked reports it
+
+TEST_F(FileLockerTest, OwnerIsTheFullNameInTheLockFile)
+{
+    ASSERT_TRUE(NSFile::CFileBinary::SaveToFile(lockFile(),
+        L"Jane Doe,jdoe,other-host,01.01.2026 10:00,/home/jdoe/.config/libreoffice/4;"));
+
+    std::wstring owner;
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file, &owner), NSSystem::LockType::ltLocked);
+    EXPECT_EQ(owner, L"Jane Doe");
+}
+
+TEST_F(FileLockerTest, OwnerFullNameIsUnescaped)
+{
+    ASSERT_TRUE(NSFile::CFileBinary::SaveToFile(lockFile(),
+        L"Doe\\, Jane\\; Sales\\\\IT,jdoe,other-host,01.01.2026 10:00,/home/jdoe/.config;"));
+
+    std::wstring owner;
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file, &owner), NSSystem::LockType::ltLocked);
+    EXPECT_EQ(owner, L"Doe, Jane; Sales\\IT");
+}
+
+TEST_F(FileLockerTest, OwnerFallsBackToTheLoginNameInTheLockFile)
+{
+    ASSERT_TRUE(NSFile::CFileBinary::SaveToFile(lockFile(),
+        L",someone-else,other-host,01.01.2026 10:00,/home/someone-else/.config;"));
+
+    std::wstring owner;
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file, &owner), NSSystem::LockType::ltLocked);
+    EXPECT_EQ(owner, L"someone-else");
+}
+
+TEST_F(FileLockerTest, OwnerIsTrimmed)
+{
+    ASSERT_TRUE(NSFile::CFileBinary::SaveToFile(lockFile(),
+        L"  Jane Doe\t,someone-else,other-host,01.01.2026 10:00,/home/someone-else/.config;"));
+
+    std::wstring owner;
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file, &owner), NSSystem::LockType::ltLocked);
+    EXPECT_EQ(owner, L"Jane Doe");
+}
+
+TEST_F(FileLockerTest, BlankFullNameFallsBackToTheLoginName)
+{
+    ASSERT_TRUE(NSFile::CFileBinary::SaveToFile(lockFile(),
+        L"   ,someone-else,other-host,01.01.2026 10:00,/home/someone-else/.config;"));
+
+    std::wstring owner;
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file, &owner), NSSystem::LockType::ltLocked);
+    EXPECT_EQ(owner, L"someone-else");
+}
+
+TEST_F(FileLockerTest, OwnerFileUserNameIsTrimmed)
+{
+    ASSERT_TRUE(NSSystem::CLockFileMs(m_file, NSSystem::LockFileAccess::Local, L" Max Mustermann ").Write(NSSystem::LockFileWrite::Replace));
+
+    std::wstring owner;
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file, &owner), NSSystem::LockType::ltLocked);
+    EXPECT_EQ(owner, L"Max Mustermann");
+}
+
+TEST_F(FileLockerTest, OwnerIsTheUserNameInTheOwnerFile)
+{
+    // Outside Windows an owner file alone locks the document (e.g. Word has it open)
+    ASSERT_TRUE(NSSystem::CLockFileMs(m_file, NSSystem::LockFileAccess::Local, L"Max Mustermann").Write(NSSystem::LockFileWrite::Replace));
+
+    std::wstring owner;
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file, &owner), NSSystem::LockType::ltLocked);
+    EXPECT_EQ(owner, L"Max Mustermann");
+}
+
+TEST_F(FileLockerTest, UnlockedFileHasNoOwner)
+{
+    std::wstring owner = L"stale";
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file, &owner), NSSystem::LockType::ltNone);
+    EXPECT_TRUE(owner.empty());
+}
+
+TEST_F(FileLockerTest, OwnLockFileGivesNoOwner)
+{
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file, L"Me"));
+    ASSERT_TRUE(locker->Lock());
+
+    std::wstring owner = L"stale";
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file, &owner), NSSystem::LockType::ltNone);
+    EXPECT_TRUE(owner.empty());
+}
+
 // Microsoft Office owner files ("~$<name>"), see CLockFileMs
 
 namespace {

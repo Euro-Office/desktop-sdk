@@ -121,6 +121,9 @@ namespace NSSystem
 
 		// Who holds the lock file there now: same user, host and user dir as us?
 		LockFileOwner GetOwner() const;
+		// The name of the user in the lock file there now: the full name, else the
+		// login name; empty if there is no lock file
+		std::wstring GetFullName() const;
 		// Writes our lock file, without overwriting someone else's, and returns who
 		// holds it afterwards. Us: written, or our own old one refreshed. None: no lock
 		// file can be written here (e.g. a read-only folder). SomeoneElse: theirs is
@@ -191,6 +194,9 @@ namespace NSSystem
 		// Office's share mode isn't seen) an owner file is there without a
 		// LibreOffice lock file of ours (e.g. Microsoft Office has it open)
 		bool IsLockedBySomeoneElse() const;
+		// The name of whoever holds the lock files, if they aren't ours: the full
+		// name in the LibreOffice lock file, else the owner file's user name
+		std::wstring GetOwnerName() const;
 		// Takes the LibreOffice lock file (see CLockFileLibre::Take), and only once
 		// it's ours writes the owner file, replacing only one of ours. A failed owner
 		// file doesn't fail the lock, as in LibreOffice.
@@ -227,7 +233,8 @@ namespace NSSystem
 
 		virtual bool IsEmpty();
 
-		static LockType IsLocked(const std::wstring& file);
+		// owner: set to the lock holder's name if the file is locked and lock files name one
+		static LockType IsLocked(const std::wstring& file, std::wstring* owner = nullptr);
 		static CFileLocker* Create(const std::wstring& file, const std::wstring& fullName = L"");
 
 		static bool IsHandled(const std::wstring& file);

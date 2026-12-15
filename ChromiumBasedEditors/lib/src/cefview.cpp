@@ -6326,13 +6326,15 @@ void CCefView_Private::LocalFile_End()
 	message->GetArgumentList()->SetString(3, m_oConverterToEditor.GetSignaturesJSON());
 	
 	NSSystem::LockType isLocked = NSSystem::LockType::ltNone;
+	std::wstring sLockOwner;
 	if (m_oLocalInfo.m_oInfo.m_bIsSaved)
-		isLocked = NSSystem::CLocalFileLocker::IsLocked(m_oLocalInfo.m_oInfo.m_sFileSrc);
+		isLocked = NSSystem::CLocalFileLocker::IsLocked(m_oLocalInfo.m_oInfo.m_sFileSrc, &sLockOwner);
 	
 	if (NSSystem::LockType::ltNone == isLocked)
 		CheckLockLocalFile();
 
 	message->GetArgumentList()->SetInt(4, (int)isLocked);
+	message->GetArgumentList()->SetString(5, sLockOwner);
 	
 	if (NSSystem::LockType::ltNone != isLocked)
 		m_oLocalInfo.m_oInfo.m_bIsSaved = false;

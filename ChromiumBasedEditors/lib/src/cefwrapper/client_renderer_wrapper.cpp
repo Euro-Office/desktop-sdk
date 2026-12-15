@@ -5943,6 +5943,12 @@ else if (window.editor) window.editor.asc_nativePrint(undefined, undefined";
 
 					std::wstring sSignatures = message->GetArgumentList()->GetString(3).ToWString();
 					NSSystem::LockType eLockType = static_cast<NSSystem::LockType>(message->GetArgumentList()->GetInt(4));
+					// From a lock file anyone may write: escape it for the JS string literal below
+					std::string sLockOwner = message->GetArgumentList()->GetString(5).ToString();
+					NSStringUtils::string_replaceA(sLockOwner, "\\", "\\\\");
+					NSStringUtils::string_replaceA(sLockOwner, "\"", "\\\"");
+					NSStringUtils::string_replaceA(sLockOwner, "\r", "");
+					NSStringUtils::string_replaceA(sLockOwner, "\n", "");
 					NSStringUtils::string_replace(sSignatures, L"\"", L"\\\"");
 
 					if (bIsSaved)
@@ -6000,7 +6006,7 @@ else if (window.editor) window.editor.asc_nativePrint(undefined, undefined";
 						_frame->ExecuteJavaScript(
 							"(function(){var _editor = window[\"editor\"]; if (!_editor && window[\"Asc\"]) _editor = window[\"Asc\"][\"editor\"]; if (_editor && _editor.asc_setLocalRestrictions) "
 							"_editor.asc_setLocalRestrictions(" +
-								std::to_string(static_cast<int>(eLockType)) + ", true);})();",
+								std::to_string(static_cast<int>(eLockType)) + ", true, \"" + sLockOwner + "\");})();",
 							_frame->GetURL(), 0);
 					}
 
