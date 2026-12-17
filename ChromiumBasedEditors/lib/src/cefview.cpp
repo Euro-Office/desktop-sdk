@@ -3515,6 +3515,16 @@ public:
 				}
 			}
 
+			if (!bIsNeedSave && m_pParent->m_pInternal->m_pLocalFileLocker &&
+				m_pParent->m_pInternal->m_pLocalFileLocker->IsReplaced())
+			{
+				// Another program (e.g. a sync client) replaced the file since it was opened:
+				// don't overwrite its version, ask where to save, as for a read-only file
+				RELEASEOBJECT(m_pParent->m_pInternal->m_pLocalFileLocker);
+				m_pParent->m_pInternal->m_oLocalInfo.m_oInfo.m_bIsSaved = false;
+				bIsNeedSave = true;
+			}
+
 			// нужно ли показывать диалог?
 			// 1) файл новый/восстановленный, т.е. некуда пока сохранять
 			// 2) saveAs

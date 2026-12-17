@@ -618,6 +618,17 @@ namespace NSSystem
 			return true;
 		}
 
+		virtual bool IsReplaced()
+		{
+			struct stat oOpened, oAtPath;
+			if (-1 == m_nDescriptor || 0 != fstat(m_nDescriptor, &oOpened))
+				return false;
+			// A missing file isn't replaced: WriteFile creates it again
+			if (0 != stat(U_TO_UTF8(m_sFile).c_str(), &oAtPath))
+				return false;
+			return oOpened.st_dev != oAtPath.st_dev || oOpened.st_ino != oAtPath.st_ino;
+		}
+
 		static bool IsUseLockFile()
 		{
 			return true;
@@ -1113,6 +1124,13 @@ namespace NSSystem
 
 	bool CFileLocker::IsEmpty()
 	{
+		return false;
+	}
+
+	bool CFileLocker::IsReplaced()
+	{
+		// Windows keeps the file open without FILE_SHARE_DELETE, so it can't be replaced;
+		// GIO writes by path
 		return false;
 	}
 

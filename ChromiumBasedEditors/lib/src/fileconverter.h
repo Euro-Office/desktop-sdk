@@ -33,6 +33,11 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+/*
+ * SPDX-FileCopyrightText: Euro-Office contributors
+ * Modified by Euro-Office contributors, see MODIFICATIONS.txt
+ */
+
 #ifndef ASC_CEFCONVERTER_FILECONVERTER_H
 #define ASC_CEFCONVERTER_FILECONVERTER_H
 
@@ -47,6 +52,9 @@
 #include "../../../../core/Common/OfficeFileErrorDescription.h"
 
 #include "./x2t.h"
+
+// The document converted, but writing it into the open file in place failed. Callers only check for non-zero
+static const int c_nErrorLockerSave = 80;
 
 std::wstring GetPresentationThemes(CAscApplicationManager* pManager)
 {
@@ -342,7 +350,7 @@ namespace NSOOXMLPassword
 
 			if (0 == nReturnCode && m_pLocker)
 			{
-				nReturnCode = m_pLocker->SaveFile(sLockerSavedPath) ? 0 : 80;
+				nReturnCode = m_pLocker->SaveFile(sLockerSavedPath) ? 0 : c_nErrorLockerSave;
 				NSFile::CFileBinary::Remove(sLockerSavedPath);
 			}
 
@@ -1198,7 +1206,8 @@ public:
 
 		if (m_pLocker)
 		{
-			m_pLocker->SaveFile(sLockerSavedPath);
+			if (!m_pLocker->SaveFile(sLockerSavedPath) && 0 == nReturnCode)
+				nReturnCode = c_nErrorLockerSave;
 			m_pLocker = NULL;
 
 			if (NSFile::CFileBinary::Exists(sLockerSavedPath))

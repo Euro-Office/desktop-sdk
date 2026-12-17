@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 #include <algorithm>
+#include <cstdio>
 #include <memory>
 #include <string>
 #include <fcntl.h>
@@ -236,4 +237,27 @@ TEST_F(FileLockerTest, ReadOnlyFileIsReportedAsReadOnly)
 
     EXPECT_TRUE(NSSystem::CFileLocker::RemoveRestrictionFlags(m_file));
     EXPECT_EQ(access(fileA.c_str(), W_OK), 0);
+}
+
+TEST_F(FileLockerTest, ReplacingTheFileUnderTheLockIsDetected)
+{
+    // A sync client (e.g. the Nextcloud File Provider) puts the server's version in
+    // place as a new file; the locker's handle then points to the discarded one
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file));
+    ASSERT_TRUE(locker->Lock());
+    EXPECT_FALSE(locker->IsReplaced());
+
+    DWORD written = 0;
+    ASSERT_TRUE(locker->SeekFile(0));
+    ASSERT_TRUE(locker->WriteFile("saved", 5, written));
+    EXPECT_FALSE(locker->IsReplaced()) << "writing in place keeps the file";
+
+    const std::wstring serverVersion = m_dir + L"/server.docx";
+    ASSERT_TRUE(NSFile::CFileBinary::SaveToFile(serverVersion, L"from the server"));
+    ASSERT_EQ(rename(U_TO_UTF8(serverVersion).c_str(), U_TO_UTF8(m_file).c_str()), 0);
+    EXPECT_TRUE(locker->IsReplaced());
+
+    // A deleted file isn't "replaced": WriteFile creates it again
+    ASSERT_TRUE(NSFile::CFileBinary::Remove(m_file));
+    EXPECT_FALSE(locker->IsReplaced());
 }

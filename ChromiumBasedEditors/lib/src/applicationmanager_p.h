@@ -656,6 +656,11 @@ namespace NSSystem
 			return m_pLocker->IsEmpty();
 		}
 
+		bool IsReplaced()
+		{
+			return m_pLocker->IsReplaced();
+		}
+
 		~CLocalFileLocker()
 		{
 			Unlock();
@@ -680,6 +685,10 @@ namespace NSSystem
 		// из .local/share
 		bool SaveFile(const std::wstring& sFile)
 		{
+			// Writing through the handle would go to the replaced file and be lost
+			if (IsReplaced())
+				return false;
+
 			DWORD nSection = 10 * 1024 * 1024;
 			DWORD nFileSize = 0;
 

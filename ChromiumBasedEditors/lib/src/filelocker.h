@@ -106,6 +106,10 @@ namespace NSSystem
 
 		virtual bool IsEmpty();
 
+		// The path now names another file than the one this locker holds open, e.g. a sync
+		// client swapped in the server's version: a write through the handle would be lost
+		virtual bool IsReplaced();
+
 		static LockType IsLocked(const std::wstring& file);
 		static CFileLocker* Create(const std::wstring& file, const std::wstring& fullName = L"");
 
