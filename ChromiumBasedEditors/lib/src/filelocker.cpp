@@ -94,6 +94,27 @@ namespace NSSystem
 		NSStringUtils::string_replaceA(field, ";", "\\;");
 	}
 
+	// Drops the '\' that EscapeLockField put before a character
+	static std::string UnescapeLockField(const std::string& field)
+	{
+		std::string result;
+		for (std::string::size_type pos = 0; pos < field.length(); ++pos)
+		{
+			if (field[pos] == '\\' && pos + 1 < field.length())
+				++pos;
+			result += field[pos];
+		}
+		return result;
+	}
+
+	// Lock files are written by other apps and users: drop the spaces around a name
+	static std::wstring TrimOwnerName(std::wstring name)
+	{
+		NSStringExt::LTrim(name, L" \t\r\n");
+		NSStringExt::RTrim(name, L" \t\r\n");
+		return name;
+	}
+
 	static std::string::size_type FindLockFieldEnd(const std::string& content, char separator, std::string::size_type pos)
 	{
 		for (; pos < content.length(); ++pos)
@@ -513,6 +534,17 @@ namespace NSSystem
 		return IsEqual(existing) ? LockFileOwner::Us : LockFileOwner::SomeoneElse;
 	}
 
+	std::wstring CLockFileLibre::GetFullName() const
+	{
+		if (!Exists())
+			return L"";
+
+		CLockFileLibre existing(*this);
+		existing.Load();
+		const std::wstring name = TrimOwnerName(UTF8_TO_U(UnescapeLockField(existing.m_full_name)));
+		return name.empty() ? TrimOwnerName(UTF8_TO_U(UnescapeLockField(existing.m_user))) : name;
+	}
+
 	LockFileOwner CLockFileLibre::Take()
 	{
 		if (Write(LockFileWrite::CreateNew))
@@ -669,7 +701,7 @@ namespace NSSystem
 		for (size_t i = 0; i < nameLength; ++i)
 			name16[i] = (unsigned short)(data[pos + 2 + 2 * i] | (data[pos + 3 + 2 * i] << 8));
 
-		userName = NSStringExt::CConverter::GetUnicodeFromUTF16(name16.data(), (long)name16.size());
+		userName = TrimOwnerName(NSStringExt::CConverter::GetUnicodeFromUTF16(name16.data(), (long)name16.size()));
 		return true;
 	}
 	CDocumentLockFiles::CDocumentLockFiles(const std::wstring& document, LockFileAccess access, const std::wstring& fullName)
@@ -695,6 +727,18 @@ namespace NSSystem
 		// Beside our own LibreOffice lock file it's ours, e.g. left by a crash
 		return m_pMs && LockFileOwner::Us != owner && m_pMs->Exists();
 #endif
+	}
+
+	std::wstring CDocumentLockFiles::GetOwnerName() const
+	{
+		std::wstring name;
+		const LockFileOwner owner = m_oLibre.GetOwner();
+		if (LockFileOwner::SomeoneElse == owner)
+			name = m_oLibre.GetFullName();
+		// Beside our own LibreOffice lock file the owner file is ours too
+		if (name.empty() && LockFileOwner::Us != owner && m_pMs)
+			m_pMs->ReadUserName(name);
+		return name;
 	}
 
 	LockFileOwner CDocumentLockFiles::Take()
@@ -1379,9 +1423,10 @@ namespace NSSystem
 
 namespace NSSystem
 {
-	LockType CFileLocker::IsLocked(const std::wstring& file)
+	LockType CFileLocker::IsLocked(const std::wstring& file, std::wstring* owner)
 	{
 		LockType lockType = LockType::ltNone;
+		LockFileAccess access = LockFileAccess::Local;
 
 #ifdef _WIN32
 		lockType = NSSystem::CFileLockerWin::IsLockedInternal(file);
@@ -1392,11 +1437,16 @@ namespace NSSystem
 		if (IsLocalFile(file))
 			lockType = NSSystem::CFileLockerFCNTL::IsLockedInternal(file);
 		else
+		{
 			lockType = NSSystem::CFileLockerGIO::IsLockedInternal(file);
+			access = LockFileAccess::Gio;
+		}
 #else
         lockType = NSSystem::CFileLockerFCNTL::IsLockedInternal(file);
 #endif
 #endif
+		if (owner)
+			*owner = (LockType::ltLocked == lockType) ? CDocumentLockFiles(file, access).GetOwnerName() : L"";
 		return lockType;
 	}
 
