@@ -33,6 +33,11 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+/*
+ * SPDX-FileCopyrightText: Euro-Office contributors
+ * Modified by Euro-Office contributors, see MODIFICATIONS.txt
+ */
+
 #ifndef ASC_CEFCONVERTER_FILECONVERTER_H
 #define ASC_CEFCONVERTER_FILECONVERTER_H
 
@@ -1198,7 +1203,9 @@ public:
 
 		if (m_pLocker)
 		{
-			m_pLocker->SaveFile(sLockerSavedPath);
+			// report a file that couldn't be written instead of "saved"
+			if (0 == nReturnCode && !m_pLocker->SaveFile(sLockerSavedPath))
+				nReturnCode = AVS_ERROR_FILEACCESS;
 			m_pLocker = NULL;
 
 			if (NSFile::CFileBinary::Exists(sLockerSavedPath))
