@@ -43,6 +43,8 @@
 #include <chrono>
 #include <sstream>
 #include <iomanip>
+#include <vector>
+#include <cwctype>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -61,8 +63,10 @@
 
 #else
 #include <unistd.h>
+#include <fcntl.h>
 #include <pwd.h>
 #include <sys/types.h>
+#include <sys/stat.h>
 #include <limits.h>
 
 #ifndef HOST_NAME_MAX
@@ -72,6 +76,7 @@
 
 #include "../../../../core/DesktopEditor/common/SystemUtils.h"
 #include "../../../../core/DesktopEditor/common/StringBuilder.h"
+#include "../../../../core/DesktopEditor/common/StringExt.h"
 
 #if defined(_LINUX) && !defined(_MAC)
 #include <gio/gio.h>
@@ -101,49 +106,15 @@ namespace NSSystem
 		return std::string::npos;
 	}
 
-	CLockFileTemp::CLockFileTemp(const std::wstring& file)
+	CLockFileLibre::CLockFileLibre(const std::wstring& document, LockFileAccess access, const std::wstring& fullName)
+		: CLockFile(PathNextTo(document, access, L".~lock." + DocumentName(document, access) + L"#"), access)
 	{
-		m_file = file;
-	}
-	CLockFileTemp::~CLockFileTemp()
-	{
+		Generate(fullName);
 	}
 
-	CLockFileTemp::CLockFileTemp(const CLockFileTemp& src)
+	void CLockFileLibre::Generate(const std::wstring& sFullName)
 	{
-		m_file = src.m_file;
-		m_full_name = src.m_full_name;
-		m_user = src.m_user;
-		m_host = src.m_host;
-		m_date = src.m_date;
-		m_user_dir = src.m_user_dir;
-	}
-
-	CLockFileTemp& CLockFileTemp::operator=(const CLockFileTemp& src)
-	{
-		m_file = src.m_file;
-		m_full_name = src.m_full_name;
-		m_user = src.m_user;
-		m_host = src.m_host;
-		m_date = src.m_date;
-		m_user_dir = src.m_user_dir;
-		return *this;
-	}
-
-	void CLockFileTemp::Generate(const std::wstring& sFullName)
-	{
-		if (true)
-		{
-#ifdef _WIN32
-			wchar_t user_name[1000];
-			DWORD user_name_len = 1000 + 1;
-			GetUserNameW(user_name, &user_name_len);
-			m_user = NSFile::CUtf8Converter::GetUtf8StringFromUnicode2(user_name, user_name_len - 1);
-#else
-			m_user = NSSystemUtils::GetEnvVariableA(L"USER");
-#endif
-		}
-
+		m_user = U_TO_UTF8(LoginName());
 		m_full_name = sFullName.empty() ? m_user : U_TO_UTF8(sFullName);
 
 		if (true)
@@ -219,66 +190,264 @@ namespace NSSystem
 		EscapeLockField(m_user_dir);
 	}
 
-	void CLockFileTemp::Save(int type)
+	namespace
 	{
-		std::string content = m_full_name + "," + m_user + "," + m_host + "," + m_date + "," + m_user_dir + ";";
-
-		switch (type)
+		// Writes a lock file; with LockFileWrite::CreateNew fails if it already exists
+		// (atomically, so two apps can't both create it). Hidden on Windows and macOS.
+		bool WriteLockFile(const std::wstring& path, const BYTE* data, size_t size, LockFileAccess access, LockFileWrite mode)
 		{
-		case 0:
-		{
-			NSFile::CFileBinary oFile;
-			if (oFile.CreateFile(m_file))
+			if (LockFileAccess::Gio == access)
 			{
-				oFile.WriteFile((BYTE*)content.c_str(), (DWORD)content.length());
-				oFile.CloseFile();
-			}
-			break;
-		}
-		case 1:
-		{
 #ifdef LOCKER_USE_GIO
-			GError* error = NULL;
-			std::string sFileA = U_TO_UTF8(m_file);
-			GFile* file = g_file_new_for_commandline_arg(sFileA.c_str());
+				std::string sPathA = U_TO_UTF8(path);
+				GFile* file = g_file_new_for_commandline_arg(sPathA.c_str());
 
-			GFileOutputStream* outputStream = g_file_create(file, G_FILE_CREATE_NONE, NULL, &error);
-			if (!outputStream)
-			{
-				g_error_free(error);
+				GError* error = NULL;
+				GFileOutputStream* outputStream = (LockFileWrite::CreateNew == mode)
+					? g_file_create(file, G_FILE_CREATE_NONE, NULL, &error)
+					: g_file_replace(file, NULL, FALSE, G_FILE_CREATE_NONE, NULL, &error);
+				bool result = false;
+				if (outputStream)
+				{
+					gsize bytesWritten = 0;
+					result = g_output_stream_write_all(G_OUTPUT_STREAM(outputStream), data, size, &bytesWritten, NULL, &error);
+					if (!g_output_stream_close(G_OUTPUT_STREAM(outputStream), NULL, NULL))
+						result = false;
+					g_object_unref(outputStream);
+				}
+				if (error)
+					g_error_free(error);
 				g_object_unref(file);
-				return;
-			}
-
-			gsize bytesWritten = 0;
-			gboolean writeResult = g_output_stream_write_all(G_OUTPUT_STREAM(outputStream), content.c_str(), content.length(), &bytesWritten, NULL, &error);
-
-			if (!writeResult)
-			{
-				g_error_free(error);
-			}
-
-			g_output_stream_close(G_OUTPUT_STREAM(outputStream), NULL, NULL);
-			g_object_unref(outputStream);
-			g_object_unref(file);
+				return result;
+#else
+				return false;
 #endif
-			break;
-		}
-		default:
-			break;
-		}
+			}
 
 #ifdef _WIN32
-		DWORD attrs = GetFileAttributesW(m_file.c_str());
-		if (attrs != INVALID_FILE_ATTRIBUTES)
-			SetFileAttributesW(m_file.c_str(), attrs | FILE_ATTRIBUTE_HIDDEN);
+			// Passing FILE_ATTRIBUTE_HIDDEN also lets CREATE_ALWAYS overwrite an existing hidden file
+			// (with normal attributes it fails with ERROR_ACCESS_DENIED)
+			std::wstring sPath = CorrectPathW(path);
+			HANDLE hFile = CreateFileW(sPath.c_str(), GENERIC_WRITE, 0, NULL,
+									   (LockFileWrite::CreateNew == mode) ? CREATE_NEW : CREATE_ALWAYS,
+									   FILE_ATTRIBUTE_HIDDEN, NULL);
+			if (INVALID_HANDLE_VALUE == hFile)
+				return false;
+
+			DWORD dwWritten = 0;
+			bool result = (TRUE == ::WriteFile(hFile, data, (DWORD)size, &dwWritten, NULL)) && (dwWritten == (DWORD)size);
+			CloseHandle(hFile);
+			return result;
+#else
+			std::string sPathA = U_TO_UTF8(path);
+			int flags = O_WRONLY | O_CREAT | ((LockFileWrite::CreateNew == mode) ? O_EXCL : O_TRUNC);
+			int fd = open(sPathA.c_str(), flags, 0666);
+			if (-1 == fd)
+				return false;
+
+#ifdef _MAC
+			// Finder hides dot files, but not "~$" owner files
+			struct stat st;
+			if (0 == fstat(fd, &st))
+				fchflags(fd, st.st_flags | UF_HIDDEN);
+#endif
+
+			bool result = true;
+			size_t written = 0;
+			while (written < size)
+			{
+				ssize_t n = write(fd, data + written, size - written);
+				if (n <= 0)
+				{
+					result = false;
+					break;
+				}
+				written += (size_t)n;
+			}
+			if (0 != close(fd))
+				result = false;
+			return result;
+#endif
+		}
+
+		// Checking, reading and removing go through GIO too: for a document that isn't
+		// a file:// URI (e.g. smb://) local file calls can't reach the lock file
+		bool LockFileExists(const std::wstring& path, LockFileAccess access)
+		{
+			if (LockFileAccess::Gio == access)
+			{
+#ifdef LOCKER_USE_GIO
+				GFile* file = g_file_new_for_commandline_arg(U_TO_UTF8(path).c_str());
+				const bool result = g_file_query_exists(file, NULL);
+				g_object_unref(file);
+				return result;
+#endif
+			}
+			return NSFile::CFileBinary::Exists(path);
+		}
+
+		bool ReadLockFile(const std::wstring& path, LockFileAccess access, std::string& content)
+		{
+			if (LockFileAccess::Gio == access)
+			{
+#ifdef LOCKER_USE_GIO
+				GFile* file = g_file_new_for_commandline_arg(U_TO_UTF8(path).c_str());
+				char* data = NULL;
+				gsize size = 0;
+				const bool result = g_file_load_contents(file, NULL, &data, &size, NULL, NULL);
+				if (result)
+					content.assign(data, size);
+				g_free(data);
+				g_object_unref(file);
+				return result;
+#endif
+			}
+			return NSFile::CFileBinary::ReadAllTextUtf8A(path, content);
+		}
+
+		void RemoveLockFile(const std::wstring& path, LockFileAccess access)
+		{
+			if (LockFileAccess::Gio == access)
+			{
+#ifdef LOCKER_USE_GIO
+				GFile* file = g_file_new_for_commandline_arg(U_TO_UTF8(path).c_str());
+				g_file_delete(file, NULL, NULL);
+				g_object_unref(file);
+				return;
+#endif
+			}
+			NSFile::CFileBinary::Remove(path);
+		}
+	}
+
+	CLockFile::CLockFile(const std::wstring& path, LockFileAccess access) : m_sPath(path), m_eAccess(access)
+	{
+	}
+
+	const std::wstring& CLockFile::GetPath() const
+	{
+		return m_sPath;
+	}
+
+	bool CLockFile::Exists() const
+	{
+		return LockFileExists(m_sPath, m_eAccess);
+	}
+
+	bool CLockFile::Write(LockFileWrite mode)
+	{
+		const std::string content = Serialize();
+		if (m_sPath.empty() || content.empty())
+			return false;
+		if (!WriteLockFile(m_sPath, (const BYTE*)content.c_str(), content.length(), m_eAccess, mode))
+			return false;
+		m_sWritten = content;
+		return true;
+	}
+
+	void CLockFile::Release()
+	{
+		std::string current;
+		if (!m_sWritten.empty() && ReadLockFile(m_sPath, m_eAccess, current) && current == m_sWritten)
+			RemoveLockFile(m_sPath, m_eAccess);
+		m_sWritten.clear();
+	}
+
+	std::wstring CLockFile::DocumentName(const std::wstring& document, LockFileAccess access)
+	{
+		std::wstring sFilename = NSFile::GetFileName(document);
+		if (LockFileAccess::Gio == access)
+		{
+#ifdef LOCKER_USE_GIO
+			std::string fileA = U_TO_UTF8(document);
+			GFile* file = g_file_new_for_commandline_arg(fileA.c_str());
+			if (file)
+			{
+				GError* error = NULL;
+				GFileInfo* info = g_file_query_info(file,
+													G_FILE_ATTRIBUTE_STANDARD_DISPLAY_NAME ","
+													G_FILE_ATTRIBUTE_STANDARD_NAME,
+													G_FILE_QUERY_INFO_NONE,
+													NULL, &error);
+
+				if (info && !error)
+				{
+					const char* displayName = g_file_info_get_display_name(info);
+					if (displayName)
+					{
+						std::string result = displayName;
+						sFilename = UTF8_TO_U(result);
+					}
+					g_object_unref(info);
+				}
+
+				if (error)
+					g_error_free(error);
+
+				g_object_unref(file);
+			}
+#endif
+		}
+		return sFilename;
+	}
+
+	std::wstring CLockFile::PathNextTo(const std::wstring& document, LockFileAccess access, const std::wstring& name)
+	{
+		if (LockFileAccess::Gio == access)
+		{
+#ifdef LOCKER_USE_GIO
+			std::wstring path;
+			GFile* file = g_file_new_for_commandline_arg(U_TO_UTF8(document).c_str());
+			GFile* parent = g_file_get_parent(file);
+			if (parent)
+			{
+				GFile* child = g_file_get_child_for_display_name(parent, U_TO_UTF8(name).c_str(), NULL);
+				if (child)
+				{
+					char* uri = g_file_get_uri(child);
+					path = UTF8_TO_U(std::string(uri));
+					g_free(uri);
+					g_object_unref(child);
+				}
+				g_object_unref(parent);
+			}
+			g_object_unref(file);
+			if (!path.empty())
+				return path;
+#endif
+		}
+		return NSFile::GetDirectoryName(document) + L"/" + name;
+	}
+
+	std::wstring CLockFile::LoginName()
+	{
+#ifdef _WIN32
+		wchar_t user_name[1000];
+		DWORD user_name_len = 1000;
+		if (!GetUserNameW(user_name, &user_name_len))
+			return L"";
+		return std::wstring(user_name, user_name_len - 1);	// the length counts the terminating null
+#else
+		return NSSystemUtils::GetEnvVariable(L"USER");
 #endif
 	}
 
-	void CLockFileTemp::Load()
+	std::string CLockFileLibre::Serialize() const
 	{
+		return m_full_name + "," + m_user + "," + m_host + "," + m_date + "," + m_user_dir + ";";
+	}
+
+	void CLockFileLibre::Load()
+	{
+		// a field the file lacks must not keep our value
+		m_full_name.clear();
+		m_user.clear();
+		m_host.clear();
+		m_date.clear();
+		m_user_dir.clear();
+
 		std::string content;
-		if (NSFile::CFileBinary::ReadAllTextUtf8A(m_file, content))
+		if (ReadLockFile(m_sPath, m_eAccess, content))
 		{
 			std::string::size_type pos1 = 0;
 
@@ -318,7 +487,7 @@ namespace NSSystem
 		}
 	}
 
-	bool CLockFileTemp::IsEqual(const CLockFileTemp& lock)
+	bool CLockFileLibre::IsEqual(const CLockFileLibre& lock) const
 	{
 		// m_full_name is left out on purpose: renaming yourself in the app
 		// must not turn your own lock into someone else's
@@ -334,9 +503,223 @@ namespace NSSystem
 		return true;
 	}
 
-	std::wstring CLockFileTemp::GetPath()
+	LockFileOwner CLockFileLibre::GetOwner() const
 	{
-		return m_file;
+		if (!Exists())
+			return LockFileOwner::None;
+
+		CLockFileLibre existing(*this);
+		existing.Load();
+		return IsEqual(existing) ? LockFileOwner::Us : LockFileOwner::SomeoneElse;
+	}
+
+	LockFileOwner CLockFileLibre::Take()
+	{
+		if (Write(LockFileWrite::CreateNew))
+			return LockFileOwner::Us;
+
+		// Couldn't create it. If it isn't there, no lock file can be written here
+		// (e.g. a read-only folder): lock without one, as before.
+		const LockFileOwner owner = GetOwner();
+		// Our own old one (e.g. left by a crash): bring it up to date
+		if (LockFileOwner::Us == owner)
+			Write(LockFileWrite::Replace);
+		return owner;
+	}
+	namespace
+	{
+		// Formats that both Euro-Office saves back in place and LibreOffice writes
+		// owner files for, by the Microsoft Office application that opens them
+		MSOAppType GetMSOAppType(const std::wstring& document)
+		{
+			std::wstring name = NSFile::GetFileName(document);
+			std::wstring::size_type posDot = name.rfind(L'.');
+			if (std::wstring::npos == posDot)
+				return MSOAppType::None;
+
+			std::wstring ext = name.substr(posDot + 1);
+			for (wchar_t& c : ext)
+				c = (wchar_t)std::towlower(c);
+
+			if (L"docx" == ext || L"rtf" == ext || L"odt" == ext)
+				return MSOAppType::Word;
+			if (L"xlsx" == ext || L"ods" == ext)
+				return MSOAppType::Excel;
+			if (L"pptx" == ext || L"odp" == ext)
+				return MSOAppType::PowerPoint;
+			return MSOAppType::None;
+		}
+
+		// Owner files store UTF-16 units (wchar_t is UTF-32 outside Windows)
+		std::vector<unsigned short> ToUtf16(const std::wstring& text)
+		{
+			unsigned int length = 0;
+			std::unique_ptr<unsigned short[]> text16(NSStringExt::CConverter::GetUtf16FromUnicode(text, length));
+			if (!text16)
+				return std::vector<unsigned short>();
+			return std::vector<unsigned short>(text16.get(), text16.get() + length);
+		}
+	}
+
+	bool CLockFileMs::IsSupported(const std::wstring& document)
+	{
+		return MSOAppType::None != GetMSOAppType(document);
+	}
+
+	CLockFileMs::CLockFileMs(const std::wstring& document, LockFileAccess access, const std::wstring& userName)
+		: CLockFile(L"", access), m_eApp(GetMSOAppType(document)), m_sUserName(userName.empty() ? LoginName() : userName)
+	{
+		if (MSOAppType::None == m_eApp)
+			return;
+
+		std::wstring sFilename = DocumentName(document, access);
+
+		// Word drops the first characters of longer names: 2 if the name without
+		// its extension has 8 or more UTF-16 units, 1 if it has exactly 7
+		if (MSOAppType::Word == m_eApp)
+		{
+			const std::vector<unsigned short> name16 = ToUtf16(sFilename);
+			const size_t baseLength = ToUtf16(sFilename.substr(0, sFilename.rfind(L'.'))).size();
+
+			const size_t drop = (baseLength >= 8) ? 2 : ((baseLength == 7) ? 1 : 0);
+			if (drop > 0)
+				sFilename = NSStringExt::CConverter::GetUnicodeFromUTF16(name16.data() + drop, (long)(name16.size() - drop));
+		}
+
+		m_sPath = PathNextTo(document, access, L"~$" + sFilename);
+	}
+
+	std::string CLockFileMs::Serialize() const
+	{
+		std::vector<unsigned short> name16 = ToUtf16(m_sUserName);
+		if (MSOAppType::None == m_eApp || name16.empty())
+			return std::string();
+		if (name16.size() > (size_t)MaxUserNameLength)
+			name16.resize(MaxUserNameLength);
+
+		const char nameLength = (char)name16.size();
+
+		// Word: 162 bytes, zero padding.
+		// Excel and PowerPoint: 165 bytes, space padding, the UTF-16 name one byte later.
+		std::string data(MSOAppType::Word == m_eApp ? 162 : 165, '\0');
+
+		// Byte 0: length; from byte 1: the name, one byte per character (low byte only, as LibreOffice does)
+		data[0] = nameLength;
+		for (size_t i = 0; i < name16.size(); ++i)
+			data[1 + i] = (char)(name16[i] & 0xFF);
+
+		size_t pos = 0;
+		if (MSOAppType::Word == m_eApp)
+		{
+			data[54] = nameLength;
+			pos = 56;
+		}
+		else
+		{
+			size_t fill = 1 + name16.size();
+			if (MSOAppType::PowerPoint == m_eApp)
+				data[fill++] = 0;
+			for (; fill <= 54; ++fill)
+				data[fill] = 0x20;
+
+			data[55] = nameLength;
+			pos = 57;
+		}
+
+		// The name again, as UTF-16LE
+		for (size_t i = 0; i < name16.size(); ++i)
+		{
+			data[pos++] = (char)(name16[i] & 0xFF);
+			data[pos++] = (char)(name16[i] >> 8);
+		}
+
+		if (MSOAppType::Word != m_eApp)
+		{
+			for (; pos + 1 < data.size(); pos += 2)
+				data[pos] = 0x20;
+		}
+		return data;
+	}
+
+	bool CLockFileMs::ReadUserName(std::wstring& userName) const
+	{
+		std::string content;
+		if (m_sPath.empty() || !ReadLockFile(m_sPath, m_eAccess, content))
+			return false;
+
+		// Word files are 162 bytes, Excel and PowerPoint files 165
+		if (content.size() < 162)
+			return false;
+		const BYTE* data = (const BYTE*)content.data();
+
+		if (data[0] < 1 || data[0] > MaxUserNameLength)
+			return false;
+
+		// The UTF-16 length is at byte 54 (Word) or 55 (Excel, PowerPoint: byte 54 is
+		// then a padding space, and the bytes before it aren't both zero)
+		size_t pos = 54;
+		if (0x20 == data[pos] && (0 != data[pos - 1] || 0 != data[pos - 2]))
+			++pos;
+
+		const size_t nameLength = data[pos];
+		if (nameLength < 1 || nameLength > (size_t)MaxUserNameLength)
+			return false;
+
+		std::vector<unsigned short> name16(nameLength);
+		for (size_t i = 0; i < nameLength; ++i)
+			name16[i] = (unsigned short)(data[pos + 2 + 2 * i] | (data[pos + 3 + 2 * i] << 8));
+
+		userName = NSStringExt::CConverter::GetUnicodeFromUTF16(name16.data(), (long)name16.size());
+		return true;
+	}
+	CDocumentLockFiles::CDocumentLockFiles(const std::wstring& document, LockFileAccess access, const std::wstring& fullName)
+		: m_oLibre(document, access, fullName)
+	{
+		if (CLockFileMs::IsSupported(document))
+			m_pMs.reset(new CLockFileMs(document, access, fullName));
+	}
+
+	bool CDocumentLockFiles::IsLockedBySomeoneElse() const
+	{
+		const LockFileOwner owner = m_oLibre.GetOwner();
+		if (LockFileOwner::SomeoneElse == owner)
+			return true;
+#ifdef _WIN32
+		// Office locks the document itself with a share mode, which the Windows
+		// locker checks. The owner file only names the user, and Word's is shared
+		// by other documents: ab12345678.docx and cd12345678.docx both get ~$12345678.docx.
+		return false;
+#else
+		// shortcut: the other lockers can't see Office's share mode, so any owner file
+		// counts, even one from another document with the same shortened Word name
+		// Beside our own LibreOffice lock file it's ours, e.g. left by a crash
+		return m_pMs && LockFileOwner::Us != owner && m_pMs->Exists();
+#endif
+	}
+
+	LockFileOwner CDocumentLockFiles::Take()
+	{
+		// Again, right before taking: the lockers check first, then may wait for
+		// the document itself, and an owner file can appear meanwhile.
+		// shortcut: the owner file can still appear between this check and the
+		// write below and be replaced; Office has no atomic way to claim it either.
+		if (IsLockedBySomeoneElse())
+			return LockFileOwner::SomeoneElse;
+
+		// Only an owner file beside our own stale LibreOffice lock file is ours to
+		// replace; any other may belong to Office or to another document
+		const bool wasOurs = LockFileOwner::Us == m_oLibre.GetOwner();
+		const LockFileOwner owner = m_oLibre.Take();
+		if (LockFileOwner::Us == owner && m_pMs)
+			m_pMs->Write(wasOurs ? LockFileWrite::Replace : LockFileWrite::CreateNew);
+		return owner;
+	}
+
+	void CDocumentLockFiles::Release()
+	{
+		if (m_pMs)
+			m_pMs->Release();
+		m_oLibre.Release();
 	}
 }
 
@@ -391,18 +774,17 @@ namespace NSSystem
 		{
 			m_nDescriptor = INVALID_HANDLE_VALUE;
 		}
-		virtual ~CFileLockerWin()
+		~CFileLockerWin() override
 		{
 			Unlock();
 		}
 
-		virtual bool Lock()
+		bool Lock() override
 		{
-			CLockFileTemp lockFile(L"");
 			if (IsUseLockFile())
 			{
-				lockFile = CheckLockFilePath(m_sFile, 0, m_sUserFullName);
-				if (lockFile.GetPath().empty())
+				m_pLockFiles.reset(new CDocumentLockFiles(m_sFile, LockFileAccess::Local, m_sUserFullName));
+				if (m_pLockFiles->IsLockedBySomeoneElse())
 					return false;
 			}
 
@@ -423,15 +805,16 @@ namespace NSSystem
 				bResult = false;
 			}
 
-			if (bResult && !lockFile.GetPath().empty())
+			if (bResult && m_pLockFiles && LockFileOwner::SomeoneElse == m_pLockFiles->Take())
 			{
-				m_sLockFilePath = lockFile.GetPath();
-				lockFile.Save();
+				// someone else's lock file appeared after IsLockedBySomeoneElse()
+				Unlock();
+				return false;
 			}
 			return bResult;
 		}
 
-		virtual bool Unlock()
+		bool Unlock() override
 		{
 			bool bResult = false;
 
@@ -446,11 +829,12 @@ namespace NSSystem
 				bResult = true;
 			}
 
-			DeleteLockFile();
+			if (m_pLockFiles)
+				m_pLockFiles->Release();
 			return bResult;
 		}
 
-		virtual bool SeekFile(DWORD dwPosition)
+		bool SeekFile(DWORD dwPosition) override
 		{
 			bool bResult = false;
 			if ( m_nDescriptor != INVALID_HANDLE_VALUE )
@@ -458,7 +842,7 @@ namespace NSSystem
 			return bResult;
 		}
 
-		virtual bool Truncate(DWORD dwPosition)
+		bool Truncate(DWORD dwPosition) override
 		{
 			bool bResult = false;
 			if ( m_nDescriptor != INVALID_HANDLE_VALUE )
@@ -466,7 +850,7 @@ namespace NSSystem
 			return bResult;
 		}
 
-		virtual bool WriteFile(const void* pData, DWORD dwBytesToWrite, DWORD& dwSizeWrite)
+		bool WriteFile(const void* pData, DWORD dwBytesToWrite, DWORD& dwSizeWrite) override
 		{
 			bool bResult = false;
 			if ( m_nDescriptor != INVALID_HANDLE_VALUE )
@@ -503,12 +887,9 @@ namespace NSSystem
 			}
 			CloseHandle(hFile);
 
-			if (lockType == LockType::ltNone && IsUseLockFile())
-			{
-				CLockFileTemp tmp = CheckLockFilePath(file);
-				if (tmp.GetPath().empty())
-					return LockType::ltLocked;
-			}
+			if (lockType == LockType::ltNone && IsUseLockFile() &&
+				CDocumentLockFiles(file).IsLockedBySomeoneElse())
+				return LockType::ltLocked;
 
 			return lockType;
 		}
@@ -535,26 +916,23 @@ namespace NSSystem
 		{
 			m_nDescriptor = -1;
 		}
-		virtual ~CFileLockerEmpty()
+		~CFileLockerEmpty() override
 		{
 			Unlock();
 		}
 
-		virtual bool Lock()
+		bool Lock() override
 		{
-			CLockFileTemp lockFile(L"");
 			if (IsUseLockFile())
 			{
-				lockFile = CheckLockFilePath(m_sFile, 0, m_sUserFullName);
-				if (lockFile.GetPath().empty())
+				m_pLockFiles.reset(new CDocumentLockFiles(m_sFile, LockFileAccess::Local, m_sUserFullName));
+				if (m_pLockFiles->IsLockedBySomeoneElse())
 					return false;
 			}
 
-			if (!lockFile.GetPath().empty())
-			{
-				m_sLockFilePath = lockFile.GetPath();
-				lockFile.Save();
-			}
+			// someone else's lock file appeared after IsLockedBySomeoneElse()
+			if (m_pLockFiles && LockFileOwner::SomeoneElse == m_pLockFiles->Take())
+				return false;
 
 			std::string sFileA = U_TO_UTF8(m_sFile);
 			m_nDescriptor = open(sFileA.c_str(), O_RDWR | O_EXCL);
@@ -564,9 +942,10 @@ namespace NSSystem
 			return true;
 		}
 
-		virtual bool Unlock()
+		bool Unlock() override
 		{
-			DeleteLockFile();
+			if (m_pLockFiles)
+				m_pLockFiles->Release();
 			if (-1 == m_nDescriptor)
 				return true;
 			close(m_nDescriptor);
@@ -574,7 +953,7 @@ namespace NSSystem
 			return true;
 		}
 
-		virtual bool SeekFile(DWORD dwPosition)
+		bool SeekFile(DWORD dwPosition) override
 		{
 			bool bResult = false;
 			if ( m_nDescriptor != -1 )
@@ -582,7 +961,7 @@ namespace NSSystem
 			return bResult;
 		}
 
-		virtual bool Truncate(DWORD dwPosition)
+		bool Truncate(DWORD dwPosition) override
 		{
 			bool bResult = false;
 			if ( m_nDescriptor != -1 )
@@ -590,7 +969,7 @@ namespace NSSystem
 			return bResult;
 		}
 
-		virtual bool WriteFile(const void* pData, DWORD dwBytesToWrite, DWORD& dwSizeWrite)
+		bool WriteFile(const void* pData, DWORD dwBytesToWrite, DWORD& dwSizeWrite) override
 		{
 			if (!NSFile::CFileBinary::Exists(m_sFile))
 			{
@@ -613,7 +992,7 @@ namespace NSSystem
 			return bResult;
 		}
 
-		virtual bool IsEmpty()
+		bool IsEmpty() override
 		{
 			return true;
 		}
@@ -627,12 +1006,9 @@ namespace NSSystem
 		{
 			LockType lockType = LockType::ltNone;
 
-			if (lockType == LockType::ltNone && IsUseLockFile())
-			{
-				CLockFileTemp tmp = CheckLockFilePath(file);
-				if (tmp.GetPath().empty())
-					return LockType::ltLocked;
-			}
+			if (lockType == LockType::ltNone && IsUseLockFile() &&
+				CDocumentLockFiles(file).IsLockedBySomeoneElse())
+				return LockType::ltLocked;
 
 			return lockType;
 		}
@@ -644,18 +1020,17 @@ namespace NSSystem
 		CFileLockerFCNTL(const std::wstring& file, const std::wstring& fullName = L"") : CFileLockerEmpty(file, fullName)
 		{
 		}
-		virtual ~CFileLockerFCNTL()
+		~CFileLockerFCNTL() override
 		{
 			Unlock();
 		}
 
-		virtual bool Lock()
+		bool Lock() override
 		{
-			CLockFileTemp lockFile(L"");
 			if (IsUseLockFile())
 			{
-				lockFile = CheckLockFilePath(m_sFile, 0, m_sUserFullName);
-				if (lockFile.GetPath().empty())
+				m_pLockFiles.reset(new CDocumentLockFiles(m_sFile, LockFileAccess::Local, m_sUserFullName));
+				if (m_pLockFiles->IsLockedBySomeoneElse())
 					return false;
 			}
 
@@ -681,19 +1056,21 @@ namespace NSSystem
 			bResult = (0 == fcntl(m_nDescriptor, F_SETLKW, &_lock));
 #endif
 
-			if (bResult && !lockFile.GetPath().empty())
+			if (bResult && m_pLockFiles && LockFileOwner::SomeoneElse == m_pLockFiles->Take())
 			{
-				m_sLockFilePath = lockFile.GetPath();
-				lockFile.Save();
+				// someone else's lock file appeared after IsLockedBySomeoneElse()
+				Unlock();
+				return false;
 			}
 
 			CHandlesMonitor::Instance().Add(m_sFile);
 			return  bResult;
 		}
 
-		virtual bool Unlock()
+		bool Unlock() override
 		{
-			DeleteLockFile();
+			if (m_pLockFiles)
+				m_pLockFiles->Release();
 			if (-1 == m_nDescriptor)
 				return true;
 
@@ -735,9 +1112,11 @@ namespace NSSystem
 				return lockType;
 			}
 
+			// Writable, yet it won't open for writing: e.g. on an SMB share Word's
+			// share mode denies it. It can't be saved in place either.
 			int nDescriptor = open(sFileA.c_str(), O_RDWR | O_EXCL);
 			if (-1 == nDescriptor)
-				return LockType::ltNone;
+				return (ENOENT == errno) ? LockType::ltNone : LockType::ltLocked;
 
 			struct flock _lock;
 			memset(&_lock, 0, sizeof(_lock));
@@ -746,12 +1125,9 @@ namespace NSSystem
 				lockType = LockType::ltLocked;
 			close(nDescriptor);
 
-			if (lockType == LockType::ltNone && IsUseLockFile())
-			{
-				CLockFileTemp tmp = CheckLockFilePath(file);
-				if (tmp.GetPath().empty())
-					return LockType::ltLocked;
-			}
+			if (lockType == LockType::ltNone && IsUseLockFile() &&
+				CDocumentLockFiles(file).IsLockedBySomeoneElse())
+				return LockType::ltLocked;
 
 			return lockType;
 		}
@@ -770,27 +1146,30 @@ namespace NSSystem
 		char* m_pFileUri;
 		GOutputStream* m_pOutputStream;
 		bool m_bIsReplace;
+		bool m_bUseLockFiles;
 
 	public:
-		CFileLockerGIO(const std::wstring& file, const std::wstring& fullName = L"") : CFileLocker(file, fullName)
+		// useLockFiles: false for a probe that only opens the document (see IsLockedInternal)
+		CFileLockerGIO(const std::wstring& file, const std::wstring& fullName = L"", bool useLockFiles = true)
+			: CFileLocker(file, fullName)
 		{
 			m_pFile = NULL;
 			m_pFileUri = NULL;
 			m_pOutputStream = NULL;
 			m_bIsReplace = false;
+			m_bUseLockFiles = useLockFiles;
 		}
-		virtual ~CFileLockerGIO()
+		~CFileLockerGIO() override
 		{
 			Unlock();
 		}
 
-		virtual bool Lock()
+		bool Lock() override
 		{
-			CLockFileTemp lockFile(L"");
-			if (IsUseLockFile())
+			if (IsUseLockFile() && m_bUseLockFiles)
 			{
-				lockFile = CheckLockFilePath(m_sFile, 1, m_sUserFullName);
-				if (lockFile.GetPath().empty())
+				m_pLockFiles.reset(new CDocumentLockFiles(m_sFile, LockFileAccess::Gio, m_sUserFullName));
+				if (m_pLockFiles->IsLockedBySomeoneElse())
 					return false;
 			}
 
@@ -822,16 +1201,17 @@ namespace NSSystem
 					g_error_free (err);
 			}
 
-			if (bResult && !lockFile.GetPath().empty())
+			if (bResult && m_pLockFiles && LockFileOwner::SomeoneElse == m_pLockFiles->Take())
 			{
-				m_sLockFilePath = lockFile.GetPath();
-				lockFile.Save(1);
+				// someone else's lock file appeared after IsLockedBySomeoneElse()
+				Unlock();
+				return false;
 			}
 
 			return  bResult;
 		}
 
-		virtual bool Unlock()
+		bool Unlock() override
 		{
 			bool bResult = false;
 
@@ -860,11 +1240,12 @@ namespace NSSystem
 				bResult = true;
 			}
 
-			DeleteLockFile();
+			if (m_pLockFiles)
+				m_pLockFiles->Release();
 			return bResult;
 		}
 
-		virtual bool SeekFile(DWORD dwPosition)
+		bool SeekFile(DWORD dwPosition) override
 		{
 			bool bResult = false;
 			if (m_pFile && m_pOutputStream)
@@ -882,7 +1263,7 @@ namespace NSSystem
 			return bResult;
 		}
 
-		virtual bool Truncate(DWORD dwPosition)
+		bool Truncate(DWORD dwPosition) override
 		{
 			bool bResult = false;
 			if (m_pFile && m_pOutputStream)
@@ -909,7 +1290,7 @@ namespace NSSystem
 			return bResult;
 		}
 
-		virtual bool StartWrite()
+		bool StartWrite() override
 		{
 			if (!m_pOutputStream && m_bIsReplace)
 			{
@@ -931,7 +1312,7 @@ namespace NSSystem
 			return true;
 		}
 
-		virtual bool WriteFile(const void* pData, DWORD dwBytesToWrite, DWORD& dwSizeWrite)
+		bool WriteFile(const void* pData, DWORD dwBytesToWrite, DWORD& dwSizeWrite) override
 		{
 			bool bResult = false;
 			if (m_pFile && pData && m_pOutputStream)
@@ -952,17 +1333,16 @@ namespace NSSystem
 		static LockType IsLockedInternal(const std::wstring& file)
 		{
 			LockType lockType = LockType::ltNone;
-			CFileLockerGIO* pLocker = new CFileLockerGIO(file);
+			// Without lock files: on a document we have open, the probe would take
+			// ours over and delete them again when it's gone
+			CFileLockerGIO* pLocker = new CFileLockerGIO(file, L"", false);
 			if (!pLocker->Lock())
 				lockType = LockType::ltReadOnly;	// ltLocked
 			delete pLocker;
 
-			if (lockType == LockType::ltNone && IsUseLockFile())
-			{
-				CLockFileTemp tmp = CheckLockFilePath(file, 1);
-				if (tmp.GetPath().empty())
-					return LockType::ltLocked;
-			}
+			if (lockType == LockType::ltNone && IsUseLockFile() &&
+				CDocumentLockFiles(file, LockFileAccess::Gio).IsLockedBySomeoneElse())
+				return LockType::ltLocked;
 
 			return lockType;
 		}
@@ -1044,71 +1424,10 @@ namespace NSSystem
 	CFileLocker::CFileLocker(const std::wstring& file, const std::wstring& fullName)
 	{
 		m_sFile = file;
-		m_sLockFilePath = L"";
 		m_sUserFullName = fullName;
 	}
 	CFileLocker::~CFileLocker()
 	{
-	}
-
-	CLockFileTemp CFileLocker::CheckLockFilePath(const std::wstring& file, const int& flags, const std::wstring& fullName)
-	{
-		std::wstring sDirectory = NSFile::GetDirectoryName(file);
-		std::wstring sFilename = NSFile::GetFileName(file);
-
-#ifdef LOCKER_USE_GIO
-		if (flags == 1)
-		{
-			std::string fileA = U_TO_UTF8(file);
-			GFile* file = g_file_new_for_path(fileA.c_str());
-			if (file)
-			{
-				GError* error = NULL;
-				GFileInfo* info = g_file_query_info(file,
-													G_FILE_ATTRIBUTE_STANDARD_DISPLAY_NAME ","
-													G_FILE_ATTRIBUTE_STANDARD_NAME,
-													G_FILE_QUERY_INFO_NONE,
-													NULL, &error);
-
-				if (info && !error)
-				{
-					const char* displayName = g_file_info_get_display_name(info);
-					if (displayName)
-					{
-						std::string result = displayName;
-						sFilename = UTF8_TO_U(result);
-					}
-					g_object_unref(info);
-				}
-
-				if (error)
-					g_error_free(error);
-
-				g_object_unref(file);
-			}
-		}
-#endif
-
-		std::wstring sLockFile = sDirectory + L"/.~lock." + sFilename + L"#";
-
-		CLockFileTemp tempCur(sLockFile);
-		tempCur.Generate(fullName);
-
-		if (NSFile::CFileBinary::Exists(sLockFile))
-		{
-			CLockFileTemp tempSaved(sLockFile);
-			tempSaved.Load();
-
-			if (!tempCur.IsEqual(tempSaved))
-				return CLockFileTemp(L"");
-		}
-		return tempCur;
-	}
-	void CFileLocker::DeleteLockFile()
-	{
-		if (!m_sLockFilePath.empty())
-			NSFile::CFileBinary::Remove(m_sLockFilePath);
-		m_sLockFilePath = L"";
 	}
 
 	bool CFileLocker::IsEmpty()
