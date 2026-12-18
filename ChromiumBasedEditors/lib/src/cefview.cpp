@@ -72,6 +72,7 @@
 
 #include "./cefwrapper/client_scheme.h"
 #include "./mailto.h"
+#include "./openbinaryasnew.h"
 
 #include <boost/regex.hpp>
 
@@ -5118,7 +5119,8 @@ public:
 	}
 	else if ("on_open_binary_as_new" == message_name)
 	{
-		std::wstring sUrl = L"ascdesktop://open_binary_as_new/" + std::to_wstring(m_pParent->GetId());
+		static int nOpenBinaryAsNewCounter = 0;
+		std::wstring sUrl = NSOpenBinaryAsNew::GetUrl(m_pParent->GetId(), ++nOpenBinaryAsNewCounter);
 
 		NSEditorApi::CAscCreateTab* pData = new NSEditorApi::CAscCreateTab();
 		pData->put_Url(sUrl);
@@ -7144,9 +7146,9 @@ void CCefView::load(const std::wstring& urlInputSrc)
 	else if (0 == urlInput.find(L"ascdesktop://merge/"))
 		nComparingMode = 1;
 
-	if (0 == urlInput.find(L"ascdesktop://open_binary_as_new/"))
+	if (NSOpenBinaryAsNew::IsUrl(urlInput))
 	{
-		((CCefViewEditor*)this)->OpenCopyAsRecoverFile(std::stoi(urlInput.substr(32)));
+		((CCefViewEditor*)this)->OpenCopyAsRecoverFile(NSOpenBinaryAsNew::GetParentId(urlInput));
 		return;
 	}
 
