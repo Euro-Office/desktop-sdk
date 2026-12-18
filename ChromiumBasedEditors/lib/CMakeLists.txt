@@ -501,6 +501,10 @@ endif()
 # Boost and ICU
 target_link_libraries(ascdocumentscore PRIVATE libcef_dll_wrapper)
 
+# nlohmann_json (header-only, core/Common/3dParty/nlohmann_json), used by tools/functions
+find_package(nlohmann_json CONFIG REQUIRED)
+target_link_libraries(ascdocumentscore PRIVATE nlohmann_json::nlohmann_json)
+
 target_link_libraries(ascdocumentscore PUBLIC
                     hunspell::libhunspell
                     Boost::system

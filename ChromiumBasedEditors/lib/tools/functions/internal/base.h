@@ -40,7 +40,7 @@
 #define JSON_HAS_CPP_11
 #endif
 
-#include "./json.hpp"
+#include <nlohmann/json.hpp>
 using namespace nlohmann;
 #include "../../../../../../core/DesktopEditor/doctrenderer/docbuilder.h"
 using namespace NSDoctRenderer;
