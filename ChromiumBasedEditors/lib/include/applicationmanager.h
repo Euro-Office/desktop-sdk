@@ -200,6 +200,15 @@ enum class CertificateFileStatus
 	Unsupported   // no certificate or key, or the file can't be read
 };
 
+// Recovery data that an editor which didn't close cleanly left for a local file
+struct CAscRecoverMatch
+{
+	int Id = -1;                // the newest entry, for CCefViewEditor::OpenRecoverFile; -1 if none
+	std::wstring Path;          // its document inside the recovery folder, as the "Recover files" list has it
+	int Count = 0;             // entries for this file (older ones are left by repeated crashes)
+	bool ChangedOnDisk = false; // the file changed since Euro-Office last opened or saved it
+};
+
 class CAscReporterData;
 class CAscApplicationManager_Private;
 namespace NSFonts { class IApplicationFonts; }
@@ -346,6 +355,12 @@ public:
 	bool InstallPluginFromStore(const std::wstring& sName);
 
 	bool RemoveRecentByViewId(const int& viewId);
+
+	// Recovery ("Recover files") entries recorded for the local file sPath
+	CAscRecoverMatch FindRecoverByPath(const std::wstring& sPath);
+	// Deletes the recovery entries for sPath, all of them or all but the newest.
+	// Returns the newest entry's id after the removal (ids change), or -1.
+	int DiscardRecoversByPath(const std::wstring& sPath, bool bKeepNewest);
 
 	int CallCommand(const std::wstring& command);
 

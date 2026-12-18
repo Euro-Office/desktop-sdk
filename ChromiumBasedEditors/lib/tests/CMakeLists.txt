@@ -40,6 +40,14 @@ if(UNIX)
     endif()
 endif()
 
+# The asc_name.info file of recovery folders
+add_core_gtest(
+    NAME    ascdocumentscore_recoveryinfo_test
+    SOURCES ${CMAKE_CURRENT_LIST_DIR}/recoveryinfo_test.cpp ${SDK_SRC}/recoveryinfo.cpp
+    LIBS    kernel
+    GTEST_MAIN
+)
+
 # The key and certificate files are in data/certificate
 add_core_gtest(
     NAME    ascdocumentscore_certificatecheck_test

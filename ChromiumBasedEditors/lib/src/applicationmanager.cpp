@@ -1405,6 +1405,16 @@ bool CAscApplicationManager::RemoveRecentByViewId(const int& nId)
 	return true;
 }
 
+CAscRecoverMatch CAscApplicationManager::FindRecoverByPath(const std::wstring& sPath)
+{
+	return m_pInternal->Recovers_FindByPath(sPath);
+}
+
+int CAscApplicationManager::DiscardRecoversByPath(const std::wstring& sPath, bool bKeepNewest)
+{
+	return m_pInternal->Recovers_DiscardByPath(sPath, bKeepNewest);
+}
+
 int CAscApplicationManager::CallCommand(const std::wstring& command)
 {
 	return 0;

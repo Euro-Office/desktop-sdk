@@ -944,6 +944,9 @@ public:
 	bool m_bIsSavingCrypto;
 	// нужно ли удалить папку recover
 	bool m_bIsRemoveRecoveryOnClose;
+
+	// opened from recovery data as the original file (see OpenRecoverFile)
+	bool m_bIsRecoveredDocument = false;
 	// идет закрытие веб-страницы
 	bool m_bIsClosing;
 	// see CCefDeferredResizeEvent
@@ -6333,7 +6336,8 @@ void CCefView_Private::LocalFile_End()
 		CheckLockLocalFile();
 
 	message->GetArgumentList()->SetInt(4, (int)isLocked);
-	
+	message->GetArgumentList()->SetBool(5, m_bIsRecoveredDocument);
+
 	if (NSSystem::LockType::ltNone != isLocked)
 		m_oLocalInfo.m_oInfo.m_bIsSaved = false;
 
@@ -6449,15 +6453,10 @@ void CCefView_Private::LocalFile_SaveEnd(int nError, const std::wstring& sPass)
 			CheckLockLocalFile();
 
 			// информация для recover
-			std::wstring sNameInfo = m_oLocalInfo.m_oInfo.m_sRecoveryDir + L"/asc_name.info";
-			if (NSFile::CFileBinary::Exists(sNameInfo))
-				NSFile::CFileBinary::Remove(sNameInfo);
-
-			NSStringUtils::CStringBuilder oBuilderInfo;
-			oBuilderInfo.WriteString(L"<?xml version=\"1.0\" encoding=\"utf-8\"?><info type=\"" + std::to_wstring(m_oLocalInfo.m_oInfo.m_nCurrentFileFormat) + L"\" name=\"");
-			oBuilderInfo.WriteEncodeXmlString(NSFile::GetFileName(m_oLocalInfo.m_oInfo.m_sFileSrc));
-			oBuilderInfo.WriteString(L"\" />");
-			NSFile::CFileBinary::SaveToFile(sNameInfo, oBuilderInfo.GetData(), true);
+			// Records the saved file's new size and time too, so that our own save
+			// doesn't count as a change on disk when the document is recovered later.
+			NSRecoveryInfo::Write(m_oLocalInfo.m_oInfo.m_sRecoveryDir, m_oLocalInfo.m_oInfo.m_nCurrentFileFormat,
+								  NSFile::GetFileName(m_oLocalInfo.m_oInfo.m_sFileSrc), m_oLocalInfo.m_oInfo.m_sFileSrc);
 
 			// добавляем в recent
 			m_pManager->m_pInternal->Recents_Add(m_oLocalInfo.m_oInfo.m_sFileSrc, m_oLocalInfo.m_oInfo.m_nCurrentFileFormat, L"", L"", m_sParentUrl);
@@ -9036,7 +9035,7 @@ bool CCefViewEditor::OpenCopyAsRecoverFile(const int& nIdSrc)
 	this->load(sUrl + sParams);
 	return true;
 }
-bool CCefViewEditor::OpenRecoverFile(const int& nId)
+bool CCefViewEditor::OpenRecoverFile(const int& nId, bool bAttachToOriginal, const std::wstring& sOpenedPath)
 {
 	if (!GetAppManager()->m_pInternal->GetEditorPermission())
 		return false;
@@ -9085,6 +9084,24 @@ bool CCefViewEditor::OpenRecoverFile(const int& nId)
 		sParams += (L"&" + sAdditionalParams);
 
 	m_pInternal->m_oLocalInfo.m_oInfo.m_sFileSrc = oInfo.m_sPath;
+
+	// Back into the file the changes belong to: saving writes there, in its own format.
+	// If that file is locked, LocalFile_End turns this into Save As again.
+	// Prefer the path the file was opened by (a symlink, say), so recent files list it as
+	// the user knows it; the recorded path is the canonical one.
+	std::wstring sOriginalPath = oInfo.m_oRecoverInfo.originalPath;
+	if (!sOpenedPath.empty() && NSRecoveryInfo::SamePath(NSRecoveryInfo::CanonicalPath(sOpenedPath), sOriginalPath))
+	{
+		sOriginalPath = sOpenedPath;
+	}
+	if (bAttachToOriginal && !sOriginalPath.empty() && NSFile::CFileBinary::Exists(sOriginalPath))
+	{
+		m_pInternal->m_oLocalInfo.m_oInfo.m_sFileSrc = sOriginalPath;
+		m_pInternal->m_oLocalInfo.m_oInfo.m_nCurrentFileFormat = oInfo.m_nFileType;
+		m_pInternal->m_oLocalInfo.m_oInfo.m_bIsSaved = true;
+		m_pInternal->m_bIsRecoveredDocument = true;
+	}
+
 	NSStringUtils::string_replace(m_pInternal->m_oLocalInfo.m_oInfo.m_sFileSrc, L"\\", L"/");
 
 	m_pInternal->m_oLocalInfo.m_oInfo.m_sRecoveryDir = NSFile::GetDirectoryName(oInfo.m_sPath);

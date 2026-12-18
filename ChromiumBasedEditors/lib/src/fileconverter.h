@@ -33,6 +33,11 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+/*
+ * SPDX-FileCopyrightText: Euro-Office contributors
+ * Modified by Euro-Office contributors, see MODIFICATIONS.txt
+ */
+
 #ifndef ASC_CEFCONVERTER_FILECONVERTER_H
 #define ASC_CEFCONVERTER_FILECONVERTER_H
 
@@ -47,6 +52,7 @@
 #include "../../../../core/Common/OfficeFileErrorDescription.h"
 
 #include "./x2t.h"
+#include "./recoveryinfo.h"
 
 std::wstring GetPresentationThemes(CAscApplicationManager* pManager)
 {
@@ -646,15 +652,10 @@ public:
 		if (bIsCopied && (m_oInfo.m_nCurrentFileFormat == AVS_OFFICESTUDIO_FILE_CROSSPLATFORM_PDF || m_oInfo.m_nCurrentFileFormat == AVS_OFFICESTUDIO_FILE_CROSSPLATFORM_PDFA))
 			NSSystem::CFileLocker::RemoveRestrictionFlags(sDestinationPath);
 
-		std::wstring sNameInfo = m_oInfo.m_sRecoveryDir + L"/asc_name.info";
-		if (NSFile::CFileBinary::Exists(sNameInfo))
-			NSFile::CFileBinary::Remove(sNameInfo);
-
-		NSStringUtils::CStringBuilder oBuilderInfo;
-		oBuilderInfo.WriteString(L"<?xml version=\"1.0\" encoding=\"utf-8\"?><info type=\"" + std::to_wstring(m_oInfo.m_nCurrentFileFormat) + L"\" name=\"");
-		oBuilderInfo.WriteEncodeXmlString(NSFile::GetFileName(sDestinationPath));
-		oBuilderInfo.WriteString(L"\" />");
-		NSFile::CFileBinary::SaveToFile(sNameInfo, oBuilderInfo.GetData(), true);
+		// Record the original file (not for new documents and templates, which have none yet)
+		// so that opening it again finds this folder if the editor doesn't close cleanly.
+		NSRecoveryInfo::Write(m_oInfo.m_sRecoveryDir, m_oInfo.m_nCurrentFileFormat, NSFile::GetFileName(sDestinationPath),
+							  m_oInfo.m_bIsSaved ? m_oInfo.m_sFileSrc : L"");
 
 		if (m_oInfo.m_nCurrentFileFormat & AVS_OFFICESTUDIO_FILE_CROSSPLATFORM)
 		{

@@ -52,12 +52,14 @@
 #include "include/cef_browser.h"
 #include "cefframeid.h"
 
+#include <algorithm>
 #include <iostream>
 #include <set>
 
 #include "../../../../core/DesktopEditor/xml/include/xmlutils.h"
 #include "../../../../core/Common/OfficeFileFormatChecker.h"
 #include "./cloud_crypto.h"
+#include "./recoveryinfo.h"
 
 #define ASC_CONSTANT_CANCEL_SAVE 0x00005678
 #define LOCK_CS_SCRIPT 0
@@ -1550,6 +1552,11 @@ public:
 	bool            m_bIsCrypted;
 	bool            m_bPin;
 
+	// Recovery entries only: the original file the folder belongs to (empty path if
+	// the folder doesn't record one) and when the folder's changes were last written.
+	NSRecoveryInfo::CNameInfo m_oRecoverInfo;
+	int64_t         m_nRecoverTime = 0;
+
 public:
 	CAscEditorFileInfo()
 	{
@@ -2718,18 +2725,16 @@ public:
 				}
 			}
 
-			std::wstring sNameInfo = arDirectories[i] + L"/asc_name.info";
-			if (!NSFile::CFileBinary::Exists(sNameInfo))
-				continue;
-
-			XmlUtils::CXmlNode oNode;
-			if (oNode.FromXmlFile(sNameInfo))
+			NSRecoveryInfo::CNameInfo oNameInfo;
+			if (NSRecoveryInfo::Read(arDirectories[i], oNameInfo))
 			{
 				CAscEditorFileInfo oInfo;
-				oInfo.m_nFileType = oNode.ReadAttributeInt(L"type");
+				oInfo.m_nFileType = oNameInfo.type;
 				oInfo.m_nId = nId++;
-				oInfo.m_sPath = arDirectories[i] + L"/" + oNode.GetAttribute(L"name");
+				oInfo.m_sPath = arDirectories[i] + L"/" + oNameInfo.name;
 				oInfo.m_bIsViewer = bIsViewer;
+				oInfo.m_oRecoverInfo = oNameInfo;
+				oInfo.m_nRecoverTime = NSRecoveryInfo::Stamp(arDirectories[i] + L"/changes/changes0.json").mtime;
 				m_arRecovers.push_back(oInfo);
 			}
 		}
@@ -2771,6 +2776,90 @@ public:
 
 		m_arRecovers.clear();
 		Recovers_Dump();
+	}
+	// Entries recorded for the original file sPath, newest first
+	std::vector<CAscEditorFileInfo> Recovers_GetByPath(const std::wstring& sPath)
+	{
+		CTemporaryCS oCS(&m_oCS_LocalFiles);
+
+		std::vector<CAscEditorFileInfo> arResult;
+		std::wstring sCanonical = NSRecoveryInfo::CanonicalPath(sPath);
+		for (const CAscEditorFileInfo& oInfo : m_arRecovers)
+		{
+			if (!NSRecoveryInfo::SamePath(oInfo.m_oRecoverInfo.originalPath, sCanonical))
+			{
+				continue;
+			}
+
+			if (!NSDirectory::Exists(NSFile::GetDirectoryName(oInfo.m_sPath)))
+			{
+				continue;
+			}
+
+			arResult.push_back(oInfo);
+		}
+
+		std::stable_sort(arResult.begin(), arResult.end(), [](const CAscEditorFileInfo& a, const CAscEditorFileInfo& b) {
+			return a.m_nRecoverTime > b.m_nRecoverTime;
+		});
+		return arResult;
+	}
+	int Recovers_IdByFolder(const std::wstring& sFolder)
+	{
+		CTemporaryCS oCS(&m_oCS_LocalFiles);
+
+		for (const CAscEditorFileInfo& oInfo : m_arRecovers)
+		{
+			if (NSFile::GetDirectoryName(oInfo.m_sPath) == sFolder)
+			{
+				return oInfo.m_nId;
+			}
+		}
+		return -1;
+	}
+	CAscRecoverMatch Recovers_FindByPath(const std::wstring& sPath)
+	{
+		CTemporaryCS oCS(&m_oCS_LocalFiles);
+
+		CAscRecoverMatch oMatch;
+		std::vector<CAscEditorFileInfo> arEntries = Recovers_GetByPath(sPath);
+		if (arEntries.empty())
+		{
+			return oMatch;
+		}
+
+		oMatch.Id = arEntries[0].m_nId;
+		oMatch.Path = arEntries[0].m_sPath;
+		oMatch.Count = (int)arEntries.size();
+		oMatch.ChangedOnDisk = NSRecoveryInfo::ChangedOnDisk(arEntries[0].m_oRecoverInfo);
+		return oMatch;
+	}
+	int Recovers_DiscardByPath(const std::wstring& sPath, bool bKeepNewest)
+	{
+		CTemporaryCS oCS(&m_oCS_LocalFiles);
+
+		std::vector<CAscEditorFileInfo> arEntries = Recovers_GetByPath(sPath);
+		if (arEntries.empty())
+		{
+			return -1;
+		}
+
+		// Ids are renumbered on every removal, so entries are found by their folder.
+		for (size_t i = bKeepNewest ? 1 : 0; i < arEntries.size(); ++i)
+		{
+			int nId = Recovers_IdByFolder(NSFile::GetDirectoryName(arEntries[i].m_sPath));
+			if (-1 != nId)
+			{
+				Recovers_Remove(nId, true);
+			}
+		}
+
+		if (!bKeepNewest)
+		{
+			return -1;
+		}
+
+		return Recovers_IdByFolder(NSFile::GetDirectoryName(arEntries[0].m_sPath));
 	}
 	void Recovers_Dump(const int& nViewID = -1)
 	{

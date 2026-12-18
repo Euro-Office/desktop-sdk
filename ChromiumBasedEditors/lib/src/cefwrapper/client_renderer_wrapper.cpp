@@ -654,6 +654,7 @@ namespace asc_client_renderer
 		std::wstring m_sLocalFileChanges;
 		std::wstring m_sLocalFileSrc;
 		bool m_bLocalIsSaved;
+		bool m_bLocalIsRecovered = false; // opened from recovery data as the original file
 		int m_nCurrentChangesIndex; // текущий индекс изменения, чтобы не парсить файл. а понять, надо ли удалять или нет быстро.
 		int m_nOpenChangesIndex;	// количество изменений, при открытии
 
@@ -2001,6 +2002,16 @@ if (main.DisableVersionHistory) main.DisableVersionHistory(); \
 				// saved -> unsaved перейти не может
 				if (!m_bLocalIsSaved)
 					m_bLocalIsSaved = arguments[0]->GetBoolValue();
+				return true;
+			}
+			else if (name == "LocalFileGetRecovered")
+			{
+				retval = CefV8Value::CreateBool(m_bLocalIsRecovered);
+				return true;
+			}
+			else if (name == "LocalFileSetRecovered")
+			{
+				m_bLocalIsRecovered = arguments.size() > 0 && arguments[0]->GetBoolValue();
 				return true;
 			}
 			else if (name == "LocalFileGetImageUrl")
@@ -5431,7 +5442,7 @@ if (targetElem) { targetElem.dispatchEvent(event); }})();";
 
 			CefRefPtr<CefV8Handler> handler = pWrapper;
 
-#define EXTEND_METHODS_COUNT 198
+#define EXTEND_METHODS_COUNT 200
 			const char* methods[EXTEND_METHODS_COUNT] = {
 				"Copy",
 				"Paste",
@@ -5502,6 +5513,8 @@ if (targetElem) { targetElem.dispatchEvent(event); }})();";
 
 				"LocalFileGetSaved",
 				"LocalFileSetSaved",
+				"LocalFileGetRecovered",
+				"LocalFileSetRecovered",
 
 				"LocalFileGetImageUrl",
 				"LocalFileGetImageUrlFromOpenFileDialog",
@@ -5975,6 +5988,11 @@ else if (window.editor) window.editor.asc_nativePrint(undefined, undefined";
 
 					std::wstring sSignatures = message->GetArgumentList()->GetString(3).ToWString();
 					bool bIsLockedFile = message->GetArgumentList()->GetInt(4);
+					bool bIsRecovered = message->GetArgumentList()->GetSize() > 5 && message->GetArgumentList()->GetBool(5);
+					if (bIsRecovered)
+					{
+						_frame->ExecuteJavaScript("window.AscDesktopEditor.LocalFileSetRecovered(true);", _frame->GetURL(), 0);
+					}
 					NSStringUtils::string_replace(sSignatures, L"\"", L"\\\"");
 
 					if (bIsSaved)

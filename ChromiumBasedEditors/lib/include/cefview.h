@@ -268,7 +268,10 @@ public:
 	void CreateLocalFile(const AscEditorType& nFileFormat, const std::wstring& sName = L"", const std::wstring& sTemplatePath = L"");
 	void CreateLocalFile(const AscEditorType& nFileFormat, const int& nTemplateId, const std::wstring& sName = L"");
 	bool OpenCopyAsRecoverFile(const int& nIdSrc);
-	bool OpenRecoverFile(const int& nId);
+	// bAttachToOriginal: open the recovered document as the original file it was
+	// recorded for (saving overwrites that file) instead of as a new, unsaved document.
+	// Falls back to a new document if no original was recorded or it no longer exists.
+	bool OpenRecoverFile(const int& nId, bool bAttachToOriginal = false, const std::wstring& sOpenedPath = L"");
 	bool OpenRecentFile(const int& nId);
 	bool OpenReporter(const std::wstring& sFolder);
 
