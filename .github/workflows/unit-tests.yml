@@ -1,0 +1,71 @@
+# SPDX-FileCopyrightText: 2026 Euro-Office contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Builds and runs the unit tests in ChromiumBasedEditors/lib/tests without
+# CEF and without building core: core comes as the prebuilt package of the
+# newest recent core commit that has one (core/scripts/core_package.py), Qt
+# and GoogleTest from the runner. See ChromiumBasedEditors/lib/tests/README.md.
+
+name: Unit tests
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unit-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Same Qt as the release build (core/Common/3dParty/qt/nc-build.py)
+  QT_VERSION: 6.10.1
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: desktop-sdk
+
+      # Next to desktop-sdk, as in the DesktopEditors superproject. A core
+      # package is published per core tree and some main commits have none
+      # yet, so take the newest of the last 30 commits that has one.
+      - name: Check out core and its prebuilt package
+        run: |
+          git clone --quiet --depth 30 https://github.com/Euro-Office/core.git core
+          for rev in $(git -C core rev-list HEAD); do
+            git -C core checkout --quiet "$rev"
+            status=0
+            python3 core/scripts/core_package.py fetch --core core --platform linux-amd64 --product desktop --dest core-package || status=$?
+            [ "$status" -eq 0 ] && exit 0
+            [ "$status" -eq 3 ] || exit "$status"
+          done
+          echo "none of the last 30 core commits has a prebuilt package" >&2
+          exit 1
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build \
+            libgtk-3-dev libglib2.0-dev-bin libgl-dev libegl-dev libxkbcommon-dev
+
+      - uses: jurplel/install-qt-action@a9c63c7c123f3069cff414e7e482d95dfa9d8125 # v4.4.1
+        with:
+          version: ${{ env.QT_VERSION }}
+          cache: true
+
+      - name: Build
+        run: |
+          cmake -S desktop-sdk/ChromiumBasedEditors/lib/tests/ci -B build -G Ninja \
+            -DEO_BUILD_TESTS=ON -DEO_CORE_PREBUILT_DIR="$PWD/core-package"
+          cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --no-tests=error
