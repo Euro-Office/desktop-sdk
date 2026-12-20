@@ -73,10 +73,6 @@ if(NOT TARGET doctrenderer)
     add_subdirectory(${CORE_ROOT_DIR}/DesktopEditor/doctrenderer doctrenderer)
 endif()
 
-if(NOT TARGET hunspell_wrapper)
-    add_subdirectory(${CORE_ROOT_DIR}/Common/3dParty/hunspell/qt hunspell_wrapper)
-endif()
-
 if(NOT TARGET ooxmlsignature)
     add_subdirectory(${CORE_ROOT_DIR}/DesktopEditor/xmlsec/src ooxmlsignature)
 endif()
@@ -510,7 +506,7 @@ target_link_libraries(ascdocumentscore PUBLIC
                     CryptoPPLib
                     CompoundFileLib
                     graphics kernel UnicodeConverter kernel_network
-                    PdfFile XpsFile DjVuFile hunspell_wrapper ooxmlsignature doctrenderer
+                    PdfFile XpsFile DjVuFile ooxmlsignature doctrenderer
                     ${LIBICUUC}
                     ${LIBICUDATA}
                     ${OPENSSL_LIBSSL}
