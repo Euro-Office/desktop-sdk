@@ -1057,6 +1057,23 @@ namespace NSSystem
 
 	class CFileLockerFCNTL : public CFileLockerEmpty
 	{
+		// One byte far past the end, not the document itself. A server enforces an SMB
+		// lock on reads and writes: on the content it keeps readers out, and can refuse
+		// our own save, which Linux may send under another process id than the lock.
+		// Whole-file locks and checks of other programs still meet it.
+		// For F_OFD_SETLK, whose lock belongs to our descriptor: a plain fcntl lock is
+		// lost as soon as anything in this process opens and closes the document.
+		static struct flock DocumentLock(short nType)
+		{
+			struct flock _lock;
+			memset(&_lock, 0, sizeof(_lock));
+			_lock.l_type   = nType;
+			_lock.l_whence = SEEK_SET;
+			_lock.l_start  = (off_t)1 << 62;
+			_lock.l_len    = 1;
+			return _lock;
+		}
+
 	public:
 		CFileLockerFCNTL(const std::wstring& file, const std::wstring& fullName = L"") : CFileLockerEmpty(file, fullName)
 		{
@@ -1081,14 +1098,7 @@ namespace NSSystem
 			if (-1 == m_nDescriptor)
 				return false;
 
-			// For F_OFD_SETLK, whose lock belongs to our descriptor: a plain fcntl lock is
-			// lost as soon as anything in this process opens and closes the document.
-			struct flock _lock;
-			memset(&_lock, 0, sizeof(_lock));
-			_lock.l_type   = F_WRLCK;
-			_lock.l_whence = SEEK_SET;
-			_lock.l_start  = 0;
-			_lock.l_len    = 0;
+			struct flock _lock = DocumentLock(F_WRLCK);
 
 			// Only a lock someone else holds fails. Any other error means no locks on this
 			// file system (e.g. a network share); the descriptor still works.
@@ -1119,12 +1129,7 @@ namespace NSSystem
 			if (-1 == m_nDescriptor)
 				return true;
 
-			struct flock _lock;
-			memset(&_lock, 0, sizeof(_lock));
-			_lock.l_type   = F_UNLCK;
-			_lock.l_whence = SEEK_SET;
-			_lock.l_start  = 0;
-			_lock.l_len    = 0;
+			struct flock _lock = DocumentLock(F_UNLCK);
 
 			fcntl(m_nDescriptor, F_OFD_SETLK, &_lock);
 
