@@ -623,7 +623,8 @@ namespace NSSystem
 	{
 	private:
 		std::wstring m_sFile;
-		CFileLocker* m_pLocker;
+		CFileLocker* m_pLocker = NULL;
+		bool m_bIsLockHeld = false;
 
 	public:
 		// sFullName goes into the lock file as the "locked by" name; empty means the login name
@@ -641,19 +642,28 @@ namespace NSSystem
 		bool Lock()
 		{
 			Unlock();
-			m_pLocker->Lock();
-			return true;
+			m_bIsLockHeld = m_pLocker && m_pLocker->Lock();
+			return m_bIsLockHeld;
 		}
 
 		bool Unlock()
 		{
-			m_pLocker->Unlock();
+			m_bIsLockHeld = false;
+			if (m_pLocker)
+				m_pLocker->Unlock();
 			return true;
+		}
+
+		// whether the last Lock() got the file: if not, someone else has it or
+		// it won't open for writing, and saving in place can't work
+		bool IsLockHeld()
+		{
+			return m_bIsLockHeld;
 		}
 
 		bool IsEmpty()
 		{
-			return m_pLocker->IsEmpty();
+			return m_pLocker && m_pLocker->IsEmpty();
 		}
 
 		~CLocalFileLocker()

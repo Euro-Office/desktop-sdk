@@ -391,6 +391,27 @@ TEST_F(FileLockerTest, ProgramWeStartedDoesNotKeepTheLock)
     close(out[0]);
 }
 
+TEST_F(FileLockerTest, LockFailsWhenTheFileWontOpenForWriting)
+{
+    // a folder passes access(W_OK) and won't open for writing, as a document
+    // Word has open on an SMB share
+    const std::wstring folder = m_dir + L"/open-in-word.docx";
+    ASSERT_TRUE(NSDirectory::CreateDirectory(folder));
+
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(folder));
+    EXPECT_FALSE(locker->Lock());
+    EXPECT_FALSE(NSFile::CFileBinary::Exists(m_dir + L"/.~lock.open-in-word.docx#"));
+    EXPECT_FALSE(NSSystem::CFileLocker::IsHandled(folder));
+}
+
+TEST_F(FileLockerTest, LockFailsOnAMissingFile)
+{
+    const std::wstring missing = m_dir + L"/missing.docx";
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(missing));
+    EXPECT_FALSE(locker->Lock());
+    EXPECT_FALSE(NSFile::CFileBinary::Exists(m_dir + L"/.~lock.missing.docx#"));
+}
+
 // The lock holder's name, as IsLocked reports it
 
 TEST_F(FileLockerTest, OwnerIsTheFullNameInTheLockFile)

@@ -999,27 +999,6 @@ namespace NSSystem
 			Unlock();
 		}
 
-		bool Lock() override
-		{
-			if (IsUseLockFile())
-			{
-				m_pLockFiles.reset(new CDocumentLockFiles(m_sFile, LockFileAccess::Local, m_sUserFullName));
-				if (m_pLockFiles->IsLockedBySomeoneElse())
-					return false;
-			}
-
-			// someone else's lock file appeared after IsLockedBySomeoneElse()
-			if (m_pLockFiles && LockFileOwner::SomeoneElse == m_pLockFiles->Take())
-				return false;
-
-			std::string sFileA = U_TO_UTF8(m_sFile);
-			m_nDescriptor = open(sFileA.c_str(), O_RDWR | O_EXCL);
-			if (-1 == m_nDescriptor)
-				return true;
-
-			return true;
-		}
-
 		bool Unlock() override
 		{
 			if (m_pLockFiles)
@@ -1074,22 +1053,6 @@ namespace NSSystem
 		{
 			return true;
 		}
-
-		static bool IsUseLockFile()
-		{
-			return true;
-		}
-
-		static LockType IsLockedInternal(const std::wstring& file)
-		{
-			LockType lockType = LockType::ltNone;
-
-			if (lockType == LockType::ltNone && IsUseLockFile() &&
-				CDocumentLockFiles(file).IsLockedBySomeoneElse())
-				return LockType::ltLocked;
-
-			return lockType;
-		}
 	};
 
 	class CFileLockerFCNTL : public CFileLockerEmpty
@@ -1116,7 +1079,7 @@ namespace NSSystem
 
 			m_nDescriptor = open(sFileA.c_str(), O_WRONLY | O_EXCL | O_CLOEXEC);
 			if (-1 == m_nDescriptor)
-				return true;
+				return false;
 
 			// For F_OFD_SETLK, whose lock belongs to our descriptor: a plain fcntl lock is
 			// lost as soon as anything in this process opens and closes the document.
