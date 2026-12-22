@@ -1202,8 +1202,10 @@ namespace NSSystem
 
 				struct flock _lock;
 				memset(&_lock, 0, sizeof(_lock));
-				fcntl(nDescriptor, F_GETLK, &_lock);
-				if (F_WRLCK == (_lock.l_type & F_WRLCK))
+				// Has to be set: 0 is F_RDLCK on Linux, but not a valid type on macOS.
+				// If fcntl fails (e.g. no lock support), it stays F_WRLCK.
+				_lock.l_type = F_WRLCK;
+				if (0 == fcntl(nDescriptor, F_GETLK, &_lock) && F_WRLCK == (_lock.l_type & F_WRLCK))
 					lockType = LockType::ltLocked;
 				close(nDescriptor);
 			}
