@@ -112,6 +112,44 @@ TEST_F(FileLockerTest, LockHoldsAnFcntlLockAgainstOtherProcesses)
     EXPECT_EQ(otherProcessSeesWriteLock(m_file), 0);
 }
 
+TEST_F(FileLockerTest, FcntlLockOfAnotherProcessLocksTheFile)
+{
+    // e.g. a second instance of ours: its lock file looks like our own, so only
+    // the fcntl lock tells. Taken directly here, so there's no lock file at all.
+    int ready[2], done[2];
+    ASSERT_EQ(pipe(ready), 0);
+    ASSERT_EQ(pipe(done), 0);
+    const std::string fileA = U_TO_UTF8(m_file);
+    const pid_t pid = fork();
+    ASSERT_NE(pid, -1);
+    if (0 == pid)
+    {
+        close(done[1]);
+        const int fd = open(fileA.c_str(), O_WRONLY);
+        struct flock lock = {};
+        lock.l_type = F_WRLCK;
+        lock.l_whence = SEEK_SET;
+        char c = (-1 != fd && 0 == fcntl(fd, F_SETLK, &lock)) ? 1 : 0;
+        if (1 != write(ready[1], &c, 1))
+            _exit(1);
+        // until the test closes its end
+        const ssize_t n = read(done[0], &c, 1);
+        _exit(0 == n ? 0 : 1);
+    }
+    close(ready[1]);
+    close(done[0]);
+
+    char locked = 0;
+    EXPECT_EQ(read(ready[0], &locked, 1), 1);
+    EXPECT_EQ(locked, 1);
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file), NSSystem::LockType::ltLocked);
+
+    close(ready[0]);
+    close(done[1]);
+    waitpid(pid, nullptr, 0);
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file), NSSystem::LockType::ltNone);
+}
+
 TEST_F(FileLockerTest, LockFileUsesTheLibreOfficeFormat)
 {
     std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file));
