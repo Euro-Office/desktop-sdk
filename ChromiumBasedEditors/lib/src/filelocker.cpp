@@ -39,7 +39,7 @@
  */
 
 #include "./filelocker.h"
-#include <set>
+#include <map>
 #include <mutex>
 #include <chrono>
 #include <sstream>
@@ -772,8 +772,9 @@ namespace NSSystem
 class CHandlesMonitor
 {
 private:
-	std::set<std::wstring> m_arHandles;
-	std::mutex             m_oMutex;
+	// the path, with the device and inode number the file had when we locked it
+	std::map<std::wstring, std::pair<unsigned long long, unsigned long long>> m_arHandles;
+	std::mutex m_oMutex;
 
 public:
 	CHandlesMonitor()
@@ -783,11 +784,16 @@ public:
 	{
 	}
 
-	void Add(const std::wstring& file)
+#ifndef _WIN32
+	void Add(const std::wstring& file, int nDescriptor)
 	{
+		struct stat oFile = {};
+		fstat(nDescriptor, &oFile);
+
 		std::lock_guard<std::mutex> lock(m_oMutex);
-		m_arHandles.insert(file);
+		m_arHandles[file] = {oFile.st_dev, oFile.st_ino};
 	}
+#endif
 
 	void Remove(const std::wstring& file)
 	{
@@ -800,6 +806,30 @@ public:
 		std::lock_guard<std::mutex> lock(m_oMutex);
 		return m_arHandles.count(file) > 0;
 	}
+
+#ifndef _WIN32
+	// Whether we hold this file, by whatever path it was opened. Asks the file
+	// system about this file only: one of the others can be on a share that is
+	// gone, where stat hangs.
+	bool IsExistSameFile(const std::wstring& file)
+	{
+		if (IsExist(file))
+			return true;
+
+		struct stat oFile;
+		if (0 != stat(U_TO_UTF8(file).c_str(), &oFile))
+			return false;
+
+		const std::pair<unsigned long long, unsigned long long> id(oFile.st_dev, oFile.st_ino);
+		std::lock_guard<std::mutex> lock(m_oMutex);
+		for (const auto& handle : m_arHandles)
+		{
+			if (handle.second == id)
+				return true;
+		}
+		return false;
+	}
+#endif
 
 	static CHandlesMonitor& Instance()
 	{
@@ -1111,7 +1141,7 @@ namespace NSSystem
 				return false;
 			}
 
-			CHandlesMonitor::Instance().Add(m_sFile);
+			CHandlesMonitor::Instance().Add(m_sFile, m_nDescriptor);
 			return  bResult;
 		}
 
@@ -1160,18 +1190,23 @@ namespace NSSystem
 				return lockType;
 			}
 
-			// Writable, yet it won't open for writing: e.g. on an SMB share Word's
-			// share mode denies it. It can't be saved in place either.
-			int nDescriptor = open(sFileA.c_str(), O_RDWR | O_EXCL);
-			if (-1 == nDescriptor)
-				return (ENOENT == errno) ? LockType::ltNone : LockType::ltLocked;
+			// Closing any descriptor of a file drops all of this process's fcntl
+			// locks on it, so a file we hold isn't probed; its lock files still are
+			if (!CHandlesMonitor::Instance().IsExistSameFile(file))
+			{
+				// Writable, yet it won't open for writing: e.g. on an SMB share Word's
+				// share mode denies it. It can't be saved in place either.
+				int nDescriptor = open(sFileA.c_str(), O_RDWR | O_EXCL);
+				if (-1 == nDescriptor)
+					return (ENOENT == errno) ? LockType::ltNone : LockType::ltLocked;
 
-			struct flock _lock;
-			memset(&_lock, 0, sizeof(_lock));
-			fcntl(nDescriptor, F_GETLK, &_lock);
-			if (F_WRLCK == (_lock.l_type & F_WRLCK))
-				lockType = LockType::ltLocked;
-			close(nDescriptor);
+				struct flock _lock;
+				memset(&_lock, 0, sizeof(_lock));
+				fcntl(nDescriptor, F_GETLK, &_lock);
+				if (F_WRLCK == (_lock.l_type & F_WRLCK))
+					lockType = LockType::ltLocked;
+				close(nDescriptor);
+			}
 
 			if (lockType == LockType::ltNone && IsUseLockFile() &&
 				CDocumentLockFiles(file).IsLockedBySomeoneElse())

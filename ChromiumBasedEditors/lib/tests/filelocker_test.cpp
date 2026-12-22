@@ -254,6 +254,34 @@ TEST_F(FileLockerTest, MissingFileIsNotLocked)
     EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_dir + L"/missing.docx"), NSSystem::LockType::ltNone);
 }
 
+// Closing any descriptor of a file drops all of a process's fcntl locks on it,
+// so checking a document we have open must not open it
+TEST_F(FileLockerTest, CheckingAFileWeHoldKeepsOurLock)
+{
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file));
+    ASSERT_TRUE(locker->Lock());
+
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file), NSSystem::LockType::ltNone);
+    EXPECT_EQ(otherProcessSeesWriteLock(m_file), 1);
+
+    // the same file by another path
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_dir + L"/./report.docx"), NSSystem::LockType::ltNone);
+    EXPECT_EQ(otherProcessSeesWriteLock(m_file), 1);
+    EXPECT_TRUE(NSFile::CFileBinary::Exists(lockFile()));
+}
+
+TEST_F(FileLockerTest, DocumentWeHoldIsKnownWithoutAskingForItsPath)
+{
+    // Its path can be on a share that is gone, where stat hangs. Here it's gone
+    // because the file was renamed.
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file));
+    ASSERT_TRUE(locker->Lock());
+
+    const std::wstring renamed = m_dir + L"/renamed.docx";
+    ASSERT_EQ(rename(U_TO_UTF8(m_file).c_str(), U_TO_UTF8(renamed).c_str()), 0);
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(renamed), NSSystem::LockType::ltNone);
+}
+
 // The lock holder's name, as IsLocked reports it
 
 TEST_F(FileLockerTest, OwnerIsTheFullNameInTheLockFile)
