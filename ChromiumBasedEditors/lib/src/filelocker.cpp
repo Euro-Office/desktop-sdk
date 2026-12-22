@@ -1112,29 +1112,33 @@ namespace NSSystem
 					return false;
 			}
 
-			bool bResult = true;
 			std::string sFileA = U_TO_UTF8(m_sFile);
 
-			m_nDescriptor = open(sFileA.c_str(), O_WRONLY | O_EXCL);
+			m_nDescriptor = open(sFileA.c_str(), O_WRONLY | O_EXCL | O_CLOEXEC);
 			if (-1 == m_nDescriptor)
 				return true;
 
+			// For F_OFD_SETLK, whose lock belongs to our descriptor: a plain fcntl lock is
+			// lost as soon as anything in this process opens and closes the document.
 			struct flock _lock;
 			memset(&_lock, 0, sizeof(_lock));
 			_lock.l_type   = F_WRLCK;
 			_lock.l_whence = SEEK_SET;
 			_lock.l_start  = 0;
 			_lock.l_len    = 0;
-			_lock.l_pid    = getpid();
 
-#ifdef _MAC
-			int ret = fcntl(m_nDescriptor, F_SETLK, &_lock);
-			bResult = (ret == 0) || (errno == EACCES) || (errno == EAGAIN);
-#else
-			bResult = (0 == fcntl(m_nDescriptor, F_SETLKW, &_lock));
-#endif
+			// Only a lock someone else holds fails. Any other error means no locks on this
+			// file system (e.g. a network share); the descriptor still works.
+			if (0 != fcntl(m_nDescriptor, F_OFD_SETLK, &_lock) && (EACCES == errno || EAGAIN == errno))
+			{
+				// not Unlock(): another locker of ours may hold the document, and its
+				// entry in CHandlesMonitor has to stay
+				close(m_nDescriptor);
+				m_nDescriptor = -1;
+				return false;
+			}
 
-			if (bResult && m_pLockFiles && LockFileOwner::SomeoneElse == m_pLockFiles->Take())
+			if (m_pLockFiles && LockFileOwner::SomeoneElse == m_pLockFiles->Take())
 			{
 				// someone else's lock file appeared after IsLockedBySomeoneElse()
 				Unlock();
@@ -1142,7 +1146,7 @@ namespace NSSystem
 			}
 
 			CHandlesMonitor::Instance().Add(m_sFile, m_nDescriptor);
-			return  bResult;
+			return true;
 		}
 
 		bool Unlock() override
@@ -1158,13 +1162,8 @@ namespace NSSystem
 			_lock.l_whence = SEEK_SET;
 			_lock.l_start  = 0;
 			_lock.l_len    = 0;
-			_lock.l_pid    = getpid();
 
-#ifdef _MAC
-			fcntl(m_nDescriptor, F_SETLK, &_lock);
-#else
-			fcntl(m_nDescriptor, F_SETLKW, &_lock);
-#endif
+			fcntl(m_nDescriptor, F_OFD_SETLK, &_lock);
 
 			close(m_nDescriptor);
 			m_nDescriptor = -1;
@@ -1190,8 +1189,8 @@ namespace NSSystem
 				return lockType;
 			}
 
-			// Closing any descriptor of a file drops all of this process's fcntl
-			// locks on it, so a file we hold isn't probed; its lock files still are
+			// The probe would meet our own lock, so a file we hold isn't probed;
+			// its lock files still are
 			if (!CHandlesMonitor::Instance().IsExistSameFile(file))
 			{
 				// Writable, yet it won't open for writing: e.g. on an SMB share Word's

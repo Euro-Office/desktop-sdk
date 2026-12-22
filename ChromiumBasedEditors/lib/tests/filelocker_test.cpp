@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 #include <algorithm>
+#include <csignal>
 #include <memory>
 #include <string>
 #include <vector>
@@ -59,8 +60,7 @@ protected:
     std::wstring m_file;
 };
 
-// fcntl locks belong to a process and don't conflict with its own, so only
-// another process can see ours. 1: it sees a write lock, 0: it doesn't,
+// Asks from another process, as another program would. 1: it sees a write lock, 0: it doesn't,
 // anything else: the check itself failed.
 int otherProcessSeesWriteLock(const std::wstring& file)
 {
@@ -143,6 +143,11 @@ TEST_F(FileLockerTest, FcntlLockOfAnotherProcessLocksTheFile)
     EXPECT_EQ(read(ready[0], &locked, 1), 1);
     EXPECT_EQ(locked, 1);
     EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file), NSSystem::LockType::ltLocked);
+    // refused right away, not waiting for the other process
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file));
+    EXPECT_FALSE(locker->Lock());
+    EXPECT_FALSE(NSSystem::CFileLocker::IsHandled(m_file));
+    EXPECT_FALSE(NSFile::CFileBinary::Exists(lockFile()));
 
     close(ready[0]);
     close(done[1]);
@@ -318,6 +323,72 @@ TEST_F(FileLockerTest, DocumentWeHoldIsKnownWithoutAskingForItsPath)
     const std::wstring renamed = m_dir + L"/renamed.docx";
     ASSERT_EQ(rename(U_TO_UTF8(m_file).c_str(), U_TO_UTF8(renamed).c_str()), 0);
     EXPECT_EQ(NSSystem::CFileLocker::IsLocked(renamed), NSSystem::LockType::ltNone);
+}
+
+TEST_F(FileLockerTest, LockSurvivesOtherUsesOfTheDocumentInOurProcess)
+{
+    // e.g. making a backup copy or hashing it. A plain fcntl lock is dropped when
+    // any descriptor of the file is closed.
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file));
+    ASSERT_TRUE(locker->Lock());
+
+    std::string content;
+    ASSERT_TRUE(NSFile::CFileBinary::ReadAllTextUtf8A(m_file, content));
+    EXPECT_EQ(otherProcessSeesWriteLock(m_file), 1);
+
+    const std::wstring renamed = m_dir + L"/renamed.docx";
+    ASSERT_EQ(rename(U_TO_UTF8(m_file).c_str(), U_TO_UTF8(renamed).c_str()), 0);
+    ASSERT_TRUE(NSFile::CFileBinary::ReadAllTextUtf8A(renamed, content));
+    EXPECT_EQ(otherProcessSeesWriteLock(renamed), 1);
+}
+
+TEST_F(FileLockerTest, SecondLockerOfOurProcessIsRefusedAndKeepsTheFirst)
+{
+    std::unique_ptr<NSSystem::CFileLocker> first(NSSystem::CFileLocker::Create(m_file));
+    std::unique_ptr<NSSystem::CFileLocker> second(NSSystem::CFileLocker::Create(m_file));
+    ASSERT_TRUE(first->Lock());
+    EXPECT_FALSE(second->Lock());
+    second.reset();
+
+    EXPECT_TRUE(NSSystem::CFileLocker::IsHandled(m_file));
+    EXPECT_TRUE(NSFile::CFileBinary::Exists(lockFile()));
+    EXPECT_EQ(otherProcessSeesWriteLock(m_file), 1);
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file), NSSystem::LockType::ltNone);
+}
+
+TEST_F(FileLockerTest, ProgramWeStartedDoesNotKeepTheLock)
+{
+    // We crash while a converter we started still runs
+    int out[2];
+    ASSERT_EQ(pipe(out), 0);
+    ASSERT_EQ(fcntl(out[1], F_SETFD, FD_CLOEXEC), 0);
+    const pid_t pid = fork();
+    ASSERT_NE(pid, -1);
+    if (0 == pid)
+    {
+        std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file));
+        const bool locked = locker->Lock();
+        const pid_t program = fork();
+        if (0 == program)
+        {
+            execlp("sleep", "sleep", "30", (char*)nullptr);
+            _exit(1);
+        }
+        const ssize_t n = write(out[1], &program, sizeof(program));
+        _exit(locked && n == sizeof(program) ? 0 : 1);
+    }
+
+    close(out[1]);
+    int status = -1;
+    waitpid(pid, &status, 0);
+    pid_t program = -1;
+    ASSERT_EQ(read(out[0], &program, sizeof(program)), (ssize_t)sizeof(program));
+    char end;
+    EXPECT_EQ(read(out[0], &end, 1), 0);    // the pipe ends when sleep has replaced the fork
+    EXPECT_EQ(status, 0);
+    EXPECT_EQ(otherProcessSeesWriteLock(m_file), 0);
+    kill(program, SIGKILL);
+    close(out[0]);
 }
 
 // The lock holder's name, as IsLocked reports it
