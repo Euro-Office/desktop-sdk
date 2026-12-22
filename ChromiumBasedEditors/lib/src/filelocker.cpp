@@ -672,6 +672,18 @@ namespace NSSystem
 		userName = NSStringExt::CConverter::GetUnicodeFromUTF16(name16.data(), (long)name16.size());
 		return true;
 	}
+
+	bool CLockFileMs::HasOurName() const
+	{
+		std::wstring name;
+		if (!ReadUserName(name))
+			return false;
+
+		std::vector<unsigned short> ours = ToUtf16(m_sUserName);
+		if (ours.size() > (size_t)MaxUserNameLength)
+			ours.resize(MaxUserNameLength);
+		return ToUtf16(name) == ours;
+	}
 	CDocumentLockFiles::CDocumentLockFiles(const std::wstring& document, LockFileAccess access, const std::wstring& fullName)
 		: m_oLibre(document, access, fullName)
 	{
@@ -681,37 +693,24 @@ namespace NSSystem
 
 	bool CDocumentLockFiles::IsLockedBySomeoneElse() const
 	{
-		const LockFileOwner owner = m_oLibre.GetOwner();
-		if (LockFileOwner::SomeoneElse == owner)
-			return true;
-#ifdef _WIN32
-		// Office locks the document itself with a share mode, which the Windows
-		// locker checks. The owner file only names the user, and Word's is shared
-		// by other documents: ab12345678.docx and cd12345678.docx both get ~$12345678.docx.
-		return false;
-#else
-		// shortcut: the other lockers can't see Office's share mode, so any owner file
-		// counts, even one from another document with the same shortened Word name
-		// Beside our own LibreOffice lock file it's ours, e.g. left by a crash
-		return m_pMs && LockFileOwner::Us != owner && m_pMs->Exists();
-#endif
+		// The owner file doesn't lock, as in Office: Word ignores leftover ones,
+		// and Word's is shared by other documents (ab12345678.docx and
+		// cd12345678.docx both get ~$12345678.docx). Office locks the document
+		// itself with a share mode, which the lockers' open() runs into, but only
+		// on Windows and over SMB: local files on macOS and Linux have no share
+		// modes, so there a document open in Word for Mac isn't seen as locked.
+		return LockFileOwner::SomeoneElse == m_oLibre.GetOwner();
 	}
 
 	LockFileOwner CDocumentLockFiles::Take()
 	{
-		// Again, right before taking: the lockers check first, then may wait for
-		// the document itself, and an owner file can appear meanwhile.
-		// shortcut: the owner file can still appear between this check and the
-		// write below and be replaced; Office has no atomic way to claim it either.
-		if (IsLockedBySomeoneElse())
-			return LockFileOwner::SomeoneElse;
-
-		// Only an owner file beside our own stale LibreOffice lock file is ours to
-		// replace; any other may belong to Office or to another document
+		// Only an owner file with our name beside our own stale LibreOffice lock
+		// file is ours to replace; any other may belong to Office (e.g. Word for
+		// Mac opened the document after our crash) or to another document
 		const bool wasOurs = LockFileOwner::Us == m_oLibre.GetOwner();
 		const LockFileOwner owner = m_oLibre.Take();
 		if (LockFileOwner::Us == owner && m_pMs)
-			m_pMs->Write(wasOurs ? LockFileWrite::Replace : LockFileWrite::CreateNew);
+			m_pMs->Write(wasOurs && m_pMs->HasOurName() ? LockFileWrite::Replace : LockFileWrite::CreateNew);
 		return owner;
 	}
 

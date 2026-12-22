@@ -436,6 +436,15 @@ TEST_F(LockFileMsTest, LongNamesAreCut)
     EXPECT_EQ(roundTrip(L"Budget.xlsx", std::wstring(60, L'x')), std::wstring(52, L'x'));
 }
 
+TEST_F(LockFileMsTest, HasOurNameComparesTheCutName)
+{
+    const std::wstring longName(60, L'x');
+    ASSERT_TRUE(write(L"Report.docx", longName));
+    EXPECT_TRUE(NSSystem::CLockFileMs(doc(L"Report.docx"), NSSystem::LockFileAccess::Local, longName).HasOurName());
+    EXPECT_FALSE(NSSystem::CLockFileMs(doc(L"Report.docx"), NSSystem::LockFileAccess::Local, L"Me").HasOurName());
+    EXPECT_FALSE(NSSystem::CLockFileMs(doc(L"Missing.docx"), NSSystem::LockFileAccess::Local, L"Me").HasOurName());
+}
+
 TEST_F(LockFileMsTest, WriteOverwritesAnExistingOwnerFile)
 {
     ASSERT_TRUE(write(L"Report.docx", L"Someone Else With A Long Name"));
@@ -716,26 +725,31 @@ TEST_F(FileLockerTest, LockWritesAnOwnerFileAndUnlockRemovesIt)
     EXPECT_FALSE(NSFile::CFileBinary::Exists(lockFile()));
 }
 
-TEST_F(FileLockerTest, OwnerFileWithoutALockFileLocksTheDocument)
+TEST_F(FileLockerTest, OwnerFileAloneDoesNotLockTheDocument)
 {
-    // Microsoft Office writes only the owner file
+    // As in Microsoft Office: e.g. one left by a Word crash, or another
+    // document's with the same shortened Word name
     ASSERT_TRUE(NSSystem::CLockFileMs(m_file, NSSystem::LockFileAccess::Local, L"Word User")
                     .Write(NSSystem::LockFileWrite::CreateNew));
 
-    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file), NSSystem::LockType::ltLocked);
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file), NSSystem::LockType::ltNone);
 
-    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file));
-    EXPECT_FALSE(locker->Lock());
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file, L"Me"));
+    ASSERT_TRUE(locker->Lock());
+    EXPECT_TRUE(NSFile::CFileBinary::Exists(lockFile()));
     EXPECT_EQ(ownerFileUser(m_file), L"Word User");
-    EXPECT_FALSE(NSFile::CFileBinary::Exists(lockFile()));
+
+    // not ours, so it stays
+    ASSERT_TRUE(locker->Unlock());
+    EXPECT_EQ(ownerFileUser(m_file), L"Word User");
 }
 
-TEST_F(FileLockerTest, OwnerFileBesideOurStaleLockFileIsReplaced)
+TEST_F(FileLockerTest, OwnerFileWithOurNameBesideOurStaleLockFileIsReplaced)
 {
     // Both left behind by our own crash
     ASSERT_TRUE(NSSystem::CLockFileLibre(m_file, NSSystem::LockFileAccess::Local, L"Me")
                     .Write(NSSystem::LockFileWrite::CreateNew));
-    ASSERT_TRUE(NSSystem::CLockFileMs(m_file, NSSystem::LockFileAccess::Local, L"Old Me")
+    ASSERT_TRUE(NSSystem::CLockFileMs(m_file, NSSystem::LockFileAccess::Local, L"Me")
                     .Write(NSSystem::LockFileWrite::CreateNew));
 
     EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file), NSSystem::LockType::ltNone);
@@ -743,6 +757,26 @@ TEST_F(FileLockerTest, OwnerFileBesideOurStaleLockFileIsReplaced)
     std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file, L"Me"));
     ASSERT_TRUE(locker->Lock());
     EXPECT_EQ(ownerFileUser(m_file), L"Me");
+
+    // replaced, so it's ours to remove
+    ASSERT_TRUE(locker->Unlock());
+    EXPECT_FALSE(NSFile::CFileBinary::Exists(m_dir + L"/~$report.docx"));
+}
+
+TEST_F(FileLockerTest, OwnerFileWithAnotherNameBesideOurStaleLockFileIsKept)
+{
+    // Our crash left the lock file, then e.g. Word for Mac opened the document
+    ASSERT_TRUE(NSSystem::CLockFileLibre(m_file, NSSystem::LockFileAccess::Local, L"Me")
+                    .Write(NSSystem::LockFileWrite::CreateNew));
+    ASSERT_TRUE(NSSystem::CLockFileMs(m_file, NSSystem::LockFileAccess::Local, L"Word User")
+                    .Write(NSSystem::LockFileWrite::CreateNew));
+
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file, L"Me"));
+    ASSERT_TRUE(locker->Lock());
+    EXPECT_EQ(ownerFileUser(m_file), L"Word User");
+
+    ASSERT_TRUE(locker->Unlock());
+    EXPECT_EQ(ownerFileUser(m_file), L"Word User");
 }
 
 TEST_F(FileLockerTest, FailedOwnerFileWriteStillLocks)
@@ -751,15 +785,15 @@ TEST_F(FileLockerTest, FailedOwnerFileWriteStillLocks)
         GTEST_SKIP() << "root can write to read-only files";
 
     // Our own stale files, but the owner file can't be rewritten
-    ASSERT_TRUE(NSSystem::CLockFileLibre(m_file).Write(NSSystem::LockFileWrite::CreateNew));
-    ASSERT_TRUE(NSSystem::CLockFileMs(m_file, NSSystem::LockFileAccess::Local, L"Old Me")
+    ASSERT_TRUE(NSSystem::CLockFileLibre(m_file, NSSystem::LockFileAccess::Local, L"Me")
+                    .Write(NSSystem::LockFileWrite::CreateNew));
+    ASSERT_TRUE(NSSystem::CLockFileMs(m_file, NSSystem::LockFileAccess::Local, L"Me")
                     .Write(NSSystem::LockFileWrite::CreateNew));
     const std::wstring ownerFile = m_dir + L"/~$report.docx";
     ASSERT_EQ(chmod(U_TO_UTF8(ownerFile).c_str(), S_IRUSR), 0);
 
     std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file, L"Me"));
     EXPECT_TRUE(locker->Lock());
-    EXPECT_EQ(ownerFileUser(m_file), L"Old Me");
 
     // we didn't write it, so it stays
     ASSERT_TRUE(locker->Unlock());
