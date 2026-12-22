@@ -61,8 +61,9 @@ protected:
 };
 
 // Asks from another process, as another program would. 1: it sees a write lock, 0: it doesn't,
-// anything else: the check itself failed.
-int otherProcessSeesWriteLock(const std::wstring& file)
+// anything else: the check itself failed. length: how much of the file to
+// check from its start, 0 is all of it.
+int otherProcessSeesWriteLock(const std::wstring& file, off_t length = 0)
 {
     const std::string fileA = U_TO_UTF8(file);
     const pid_t pid = fork();
@@ -72,6 +73,7 @@ int otherProcessSeesWriteLock(const std::wstring& file)
         struct flock lock = {};
         lock.l_type = F_WRLCK;
         lock.l_whence = SEEK_SET;
+        lock.l_len = length;
         if (-1 == fd || -1 == fcntl(fd, F_GETLK, &lock))
             _exit(2);
         _exit(F_UNLCK == lock.l_type ? 0 : 1);
@@ -110,6 +112,16 @@ TEST_F(FileLockerTest, LockHoldsAnFcntlLockAgainstOtherProcesses)
 
     ASSERT_TRUE(locker->Unlock());
     EXPECT_EQ(otherProcessSeesWriteLock(m_file), 0);
+}
+
+TEST_F(FileLockerTest, LockLeavesTheContentUnlocked)
+{
+    // An SMB server enforces a lock on the content against every reader, and
+    // against our own save if Linux sends it under another process id
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file));
+    ASSERT_TRUE(locker->Lock());
+    EXPECT_EQ(otherProcessSeesWriteLock(m_file, (off_t)1 << 40), 0);
+    EXPECT_EQ(otherProcessSeesWriteLock(m_file), 1);
 }
 
 TEST_F(FileLockerTest, FcntlLockOfAnotherProcessLocksTheFile)
