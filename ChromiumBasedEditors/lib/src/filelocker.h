@@ -169,6 +169,8 @@ namespace NSSystem
 
 		// Reads the user name from the owner file there now
 		bool ReadUserName(std::wstring& userName) const;
+		// Whether the owner file there now names our user (cut as Serialize() cuts it)
+		bool HasOurName() const;
 
 	protected:
 		std::string Serialize() const override;
@@ -178,22 +180,22 @@ namespace NSSystem
 		std::wstring m_sUserName;
 	};
 
-	// The lock files of one document, and the rules that combine them. The
-	// LibreOffice lock file alone says whose they are: the owner file has only a
-	// name, which other users on other computers may share.
+	// The lock files of one document, and the rules that combine them. Only the
+	// LibreOffice lock file decides whether the document is locked, and by whom.
+	// The owner file just shows a name, which users on other computers may share.
 	class CDocumentLockFiles
 	{
 	public:
 		// fullName: display name of the user; if empty, the login name is used
 		CDocumentLockFiles(const std::wstring& document, LockFileAccess access = LockFileAccess::Local, const std::wstring& fullName = L"");
 
-		// The LibreOffice lock file is someone else's, OR (outside Windows, where
-		// Office's share mode isn't seen) an owner file is there without a
-		// LibreOffice lock file of ours (e.g. Microsoft Office has it open)
+		// The LibreOffice lock file is someone else's. An owner file never locks,
+		// as in Microsoft Office.
 		bool IsLockedBySomeoneElse() const;
 		// Takes the LibreOffice lock file (see CLockFileLibre::Take), and only once
-		// it's ours writes the owner file, replacing only one of ours. A failed owner
-		// file doesn't fail the lock, as in LibreOffice.
+		// it's ours writes the owner file, replacing only one with our name beside
+		// our stale LibreOffice lock file. A failed owner file doesn't fail the
+		// lock, as in LibreOffice.
 		LockFileOwner Take();
 		// The owner file first, so it never sits without our LibreOffice lock file
 		void Release();
