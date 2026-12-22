@@ -308,6 +308,9 @@ TEST_F(FileLockerTest, BlankFullNameFallsBackToTheLoginName)
 
 TEST_F(FileLockerTest, OwnerFileUserNameIsTrimmed)
 {
+    // see OwnerIsTheUserNameInTheOwnerFile
+    NSFile::CFileBinary::Remove(m_file);
+    ASSERT_TRUE(NSDirectory::CreateDirectory(m_file));
     ASSERT_TRUE(NSSystem::CLockFileMs(m_file, NSSystem::LockFileAccess::Local, L" Max Mustermann ").Write(NSSystem::LockFileWrite::Replace));
 
     std::wstring owner;
@@ -317,7 +320,10 @@ TEST_F(FileLockerTest, OwnerFileUserNameIsTrimmed)
 
 TEST_F(FileLockerTest, OwnerIsTheUserNameInTheOwnerFile)
 {
-    // Outside Windows an owner file alone locks the document (e.g. Word has it open)
+    // An owner file alone doesn't lock; the document also has to refuse opening for
+    // writing, as one Word has open on an SMB share. A folder does that too.
+    NSFile::CFileBinary::Remove(m_file);
+    ASSERT_TRUE(NSDirectory::CreateDirectory(m_file));
     ASSERT_TRUE(NSSystem::CLockFileMs(m_file, NSSystem::LockFileAccess::Local, L"Max Mustermann").Write(NSSystem::LockFileWrite::Replace));
 
     std::wstring owner;
