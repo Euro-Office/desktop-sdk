@@ -40,6 +40,7 @@
 
 #include "./filelocker.h"
 #include <set>
+#include <mutex>
 #include <chrono>
 #include <sstream>
 #include <iomanip>
@@ -766,10 +767,13 @@ namespace NSSystem
 	}
 }
 
+// The documents our lockers hold. Used from several threads: a converter's
+// thread can lock a document while another one is closed.
 class CHandlesMonitor
 {
 private:
 	std::set<std::wstring> m_arHandles;
+	std::mutex             m_oMutex;
 
 public:
 	CHandlesMonitor()
@@ -781,19 +785,20 @@ public:
 
 	void Add(const std::wstring& file)
 	{
-		if (!IsExist(file))
-			m_arHandles.insert(file);
+		std::lock_guard<std::mutex> lock(m_oMutex);
+		m_arHandles.insert(file);
 	}
 
 	void Remove(const std::wstring& file)
 	{
-		if (IsExist(file))
-			m_arHandles.erase(file);
+		std::lock_guard<std::mutex> lock(m_oMutex);
+		m_arHandles.erase(file);
 	}
 
 	bool IsExist(const std::wstring& file)
 	{
-		return (m_arHandles.find(file) != m_arHandles.end()) ? true : false;
+		std::lock_guard<std::mutex> lock(m_oMutex);
+		return m_arHandles.count(file) > 0;
 	}
 
 	static CHandlesMonitor& Instance()
