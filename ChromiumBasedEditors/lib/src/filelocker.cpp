@@ -324,7 +324,43 @@ namespace NSSystem
 				return result;
 #endif
 			}
+#ifdef _WIN32
+			// Excel and PowerPoint hold their owner file open with delete access. Opening it
+			// then needs FILE_SHARE_DELETE, which fopen and _wfsopen can't pass.
+			HANDLE hFile = CreateFileW(CorrectPathW(path).c_str(), GENERIC_READ,
+									   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+			if (INVALID_HANDLE_VALUE == hFile)
+				return false;
+
+			content.clear();
+			char buffer[1024];
+			DWORD dwRead = 0;
+			BOOL bRead = FALSE;
+			while ((bRead = ::ReadFile(hFile, buffer, sizeof(buffer), &dwRead, NULL)) && dwRead > 0)
+				content.append(buffer, dwRead);
+			CloseHandle(hFile);
+			return TRUE == bRead;
+#else
 			return NSFile::CFileBinary::ReadAllTextUtf8A(path, content);
+#endif
+		}
+
+		// Opens a file for writing and keeps it open until the result is reset; null if it can't.
+		// Child processes don't inherit it: one would keep the file from being removed.
+		std::shared_ptr<void> KeepOpen(const std::wstring& path)
+		{
+#ifdef _WIN32
+			HANDLE hFile = CreateFileW(CorrectPathW(path).c_str(), GENERIC_WRITE,
+									   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+			if (INVALID_HANDLE_VALUE == hFile)
+				return nullptr;
+			return std::shared_ptr<void>(hFile, CloseHandle);
+#else
+			const int fd = open(U_TO_UTF8(path).c_str(), O_WRONLY | O_CLOEXEC);
+			if (-1 == fd)
+				return nullptr;
+			return std::shared_ptr<void>(nullptr, [fd](void*) { close(fd); });
+#endif
 		}
 
 		void RemoveLockFile(const std::wstring& path, LockFileAccess access)
@@ -754,13 +790,16 @@ namespace NSSystem
 		// Mac opened the document after our crash) or to another document
 		const bool wasOurs = LockFileOwner::Us == m_oLibre.GetOwner();
 		const LockFileOwner owner = m_oLibre.Take();
-		if (LockFileOwner::Us == owner && m_pMs)
-			m_pMs->Write(wasOurs && m_pMs->HasOurName() ? LockFileWrite::Replace : LockFileWrite::CreateNew);
+		// PowerPoint takes an owner file nobody has open for a leftover one and names nobody
+		if (LockFileOwner::Us == owner && m_pMs &&
+			m_pMs->Write(wasOurs && m_pMs->HasOurName() ? LockFileWrite::Replace : LockFileWrite::CreateNew))
+			m_pMsOpen = KeepOpen(m_pMs->GetPath());
 		return owner;
 	}
 
 	void CDocumentLockFiles::Release()
 	{
+		m_pMsOpen.reset();
 		if (m_pMs)
 			m_pMs->Release();
 		m_oLibre.Release();

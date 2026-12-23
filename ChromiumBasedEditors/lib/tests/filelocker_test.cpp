@@ -989,6 +989,29 @@ TEST_F(FileLockerTest, LockWritesAnOwnerFileAndUnlockRemovesIt)
     EXPECT_FALSE(NSFile::CFileBinary::Exists(lockFile()));
 }
 
+#if defined(_LINUX) && !defined(_MAC)
+// PowerPoint only shows the name in an owner file that somebody has open
+TEST_F(FileLockerTest, OwnerFileStaysOpenWhileTheDocumentIsLocked)
+{
+    const std::string owner = U_TO_UTF8(NSSystem::CLockFileMs(m_file).GetPath());
+    const auto isOpenForWriting = [&owner]() {
+        // a read lease is refused while anyone has the file open for writing
+        const int fd = open(owner.c_str(), O_RDONLY);
+        const bool result = -1 != fd && 0 != fcntl(fd, F_SETLEASE, F_RDLCK) && EAGAIN == errno;
+        if (-1 != fd)
+            close(fd);
+        return result;
+    };
+
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file, L"Me"));
+    ASSERT_TRUE(locker->Lock());
+    EXPECT_TRUE(isOpenForWriting());
+
+    locker->Unlock();
+    EXPECT_NE(0, access(owner.c_str(), F_OK));
+}
+#endif
+
 TEST_F(FileLockerTest, OwnerFileAloneDoesNotLockTheDocument)
 {
     // As in Microsoft Office: e.g. one left by a Word crash, or another
