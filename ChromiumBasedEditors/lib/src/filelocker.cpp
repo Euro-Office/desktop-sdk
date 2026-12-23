@@ -1100,9 +1100,14 @@ namespace NSSystem
 
 			struct flock _lock = DocumentLock(F_WRLCK);
 
+			int nResult = fcntl(m_nDescriptor, F_OFD_SETLK, &_lock);
+			// macOS has no F_OFD_SETLK on network drives, but NFS has plain fcntl locks
+			if (0 != nResult && ENOTSUP == errno)
+				nResult = fcntl(m_nDescriptor, F_SETLK, &_lock);
+
 			// Only a lock someone else holds fails. Any other error means no locks on this
-			// file system (e.g. a network share); the descriptor still works.
-			if (0 != fcntl(m_nDescriptor, F_OFD_SETLK, &_lock) && (EACCES == errno || EAGAIN == errno))
+			// file system (e.g. SMB on macOS); the descriptor still works.
+			if (0 != nResult && (EACCES == errno || EAGAIN == errno))
 			{
 				// not Unlock(): another locker of ours may hold the document, and its
 				// entry in CHandlesMonitor has to stay
