@@ -324,7 +324,25 @@ namespace NSSystem
 				return result;
 #endif
 			}
+#ifdef _WIN32
+			// Excel and PowerPoint hold their owner file open with delete access. Opening it
+			// then needs FILE_SHARE_DELETE, which fopen and _wfsopen can't pass.
+			HANDLE hFile = CreateFileW(CorrectPathW(path).c_str(), GENERIC_READ,
+									   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+			if (INVALID_HANDLE_VALUE == hFile)
+				return false;
+
+			content.clear();
+			char buffer[1024];
+			DWORD dwRead = 0;
+			BOOL bRead = FALSE;
+			while ((bRead = ::ReadFile(hFile, buffer, sizeof(buffer), &dwRead, NULL)) && dwRead > 0)
+				content.append(buffer, dwRead);
+			CloseHandle(hFile);
+			return TRUE == bRead;
+#else
 			return NSFile::CFileBinary::ReadAllTextUtf8A(path, content);
+#endif
 		}
 
 		void RemoveLockFile(const std::wstring& path, LockFileAccess access)
