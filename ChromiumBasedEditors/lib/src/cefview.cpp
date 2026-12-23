@@ -1287,10 +1287,12 @@ public:
 		return CefURIDecode(sValue, false, static_cast<cef_uri_unescape_rule_t>(nFlag)).ToWString();
 	}
 
-	void CheckLockLocalFile()
+	// false if the file couldn't be locked: it's then treated like a locked
+	// file, so the next save asks where to save
+	bool CheckLockLocalFile()
 	{
 		if (!m_oLocalInfo.m_oInfo.m_bIsSaved)
-			return;
+			return true;
 
 		if (NSFile::CFileBinary::Exists(m_oLocalInfo.m_oInfo.m_sFileSrc))
 		{
@@ -1298,8 +1300,17 @@ public:
 				RELEASEOBJECT(m_pLocalFileLocker);
 
 			if (!m_pLocalFileLocker)
+			{
 				m_pLocalFileLocker = new NSSystem::CLocalFileLocker(m_oLocalInfo.m_oInfo.m_sFileSrc, GetAppUserName());
+				if (!m_pLocalFileLocker->IsLockHeld())
+				{
+					RELEASEOBJECT(m_pLocalFileLocker);
+					m_oLocalInfo.m_oInfo.m_bIsSaved = false;
+					return false;
+				}
+			}
 		}
+		return true;
 	}
 	void CheckLockRecoveryFile()
 	{
@@ -6351,8 +6362,13 @@ void CCefView_Private::LocalFile_End()
 	if (m_oLocalInfo.m_oInfo.m_bIsSaved)
 		isLocked = NSSystem::CLocalFileLocker::IsLocked(m_oLocalInfo.m_oInfo.m_sFileSrc, &sLockOwner);
 	
-	if (NSSystem::LockType::ltNone == isLocked)
-		CheckLockLocalFile();
+	// locked since IsLocked, or it won't open for writing
+	if (NSSystem::LockType::ltNone == isLocked && !CheckLockLocalFile())
+	{
+		isLocked = NSSystem::LockType::ltLocked;
+		// only for the owner's name
+		NSSystem::CLocalFileLocker::IsLocked(m_oLocalInfo.m_oInfo.m_sFileSrc, &sLockOwner);
+	}
 
 	message->GetArgumentList()->SetInt(4, (int)isLocked);
 	message->GetArgumentList()->SetString(5, sLockOwner);

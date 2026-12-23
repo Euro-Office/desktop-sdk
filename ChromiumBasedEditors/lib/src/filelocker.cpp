@@ -39,7 +39,8 @@
  */
 
 #include "./filelocker.h"
-#include <set>
+#include <map>
+#include <mutex>
 #include <chrono>
 #include <sstream>
 #include <iomanip>
@@ -766,10 +767,14 @@ namespace NSSystem
 	}
 }
 
+// The documents our lockers hold. Used from several threads: a converter's
+// thread can lock a document while another one is closed.
 class CHandlesMonitor
 {
 private:
-	std::set<std::wstring> m_arHandles;
+	// the path, with the device and inode number the file had when we locked it
+	std::map<std::wstring, std::pair<unsigned long long, unsigned long long>> m_arHandles;
+	std::mutex m_oMutex;
 
 public:
 	CHandlesMonitor()
@@ -779,22 +784,52 @@ public:
 	{
 	}
 
-	void Add(const std::wstring& file)
+#ifndef _WIN32
+	void Add(const std::wstring& file, int nDescriptor)
 	{
-		if (!IsExist(file))
-			m_arHandles.insert(file);
+		struct stat oFile = {};
+		fstat(nDescriptor, &oFile);
+
+		std::lock_guard<std::mutex> lock(m_oMutex);
+		m_arHandles[file] = {oFile.st_dev, oFile.st_ino};
 	}
+#endif
 
 	void Remove(const std::wstring& file)
 	{
-		if (IsExist(file))
-			m_arHandles.erase(file);
+		std::lock_guard<std::mutex> lock(m_oMutex);
+		m_arHandles.erase(file);
 	}
 
 	bool IsExist(const std::wstring& file)
 	{
-		return (m_arHandles.find(file) != m_arHandles.end()) ? true : false;
+		std::lock_guard<std::mutex> lock(m_oMutex);
+		return m_arHandles.count(file) > 0;
 	}
+
+#ifndef _WIN32
+	// Whether we hold this file, by whatever path it was opened. Asks the file
+	// system about this file only: one of the others can be on a share that is
+	// gone, where stat hangs.
+	bool IsExistSameFile(const std::wstring& file)
+	{
+		if (IsExist(file))
+			return true;
+
+		struct stat oFile;
+		if (0 != stat(U_TO_UTF8(file).c_str(), &oFile))
+			return false;
+
+		const std::pair<unsigned long long, unsigned long long> id(oFile.st_dev, oFile.st_ino);
+		std::lock_guard<std::mutex> lock(m_oMutex);
+		for (const auto& handle : m_arHandles)
+		{
+			if (handle.second == id)
+				return true;
+		}
+		return false;
+	}
+#endif
 
 	static CHandlesMonitor& Instance()
 	{
@@ -964,27 +999,6 @@ namespace NSSystem
 			Unlock();
 		}
 
-		bool Lock() override
-		{
-			if (IsUseLockFile())
-			{
-				m_pLockFiles.reset(new CDocumentLockFiles(m_sFile, LockFileAccess::Local, m_sUserFullName));
-				if (m_pLockFiles->IsLockedBySomeoneElse())
-					return false;
-			}
-
-			// someone else's lock file appeared after IsLockedBySomeoneElse()
-			if (m_pLockFiles && LockFileOwner::SomeoneElse == m_pLockFiles->Take())
-				return false;
-
-			std::string sFileA = U_TO_UTF8(m_sFile);
-			m_nDescriptor = open(sFileA.c_str(), O_RDWR | O_EXCL);
-			if (-1 == m_nDescriptor)
-				return true;
-
-			return true;
-		}
-
 		bool Unlock() override
 		{
 			if (m_pLockFiles)
@@ -1039,26 +1053,27 @@ namespace NSSystem
 		{
 			return true;
 		}
-
-		static bool IsUseLockFile()
-		{
-			return true;
-		}
-
-		static LockType IsLockedInternal(const std::wstring& file)
-		{
-			LockType lockType = LockType::ltNone;
-
-			if (lockType == LockType::ltNone && IsUseLockFile() &&
-				CDocumentLockFiles(file).IsLockedBySomeoneElse())
-				return LockType::ltLocked;
-
-			return lockType;
-		}
 	};
 
 	class CFileLockerFCNTL : public CFileLockerEmpty
 	{
+		// One byte far past the end, not the document itself. A server enforces an SMB
+		// lock on reads and writes: on the content it keeps readers out, and can refuse
+		// our own save, which Linux may send under another process id than the lock.
+		// Whole-file locks and checks of other programs still meet it.
+		// For F_OFD_SETLK, whose lock belongs to our descriptor: a plain fcntl lock is
+		// lost as soon as anything in this process opens and closes the document.
+		static struct flock DocumentLock(short nType)
+		{
+			struct flock _lock;
+			memset(&_lock, 0, sizeof(_lock));
+			_lock.l_type   = nType;
+			_lock.l_whence = SEEK_SET;
+			_lock.l_start  = (off_t)1 << 62;
+			_lock.l_len    = 1;
+			return _lock;
+		}
+
 	public:
 		CFileLockerFCNTL(const std::wstring& file, const std::wstring& fullName = L"") : CFileLockerEmpty(file, fullName)
 		{
@@ -1077,37 +1092,39 @@ namespace NSSystem
 					return false;
 			}
 
-			bool bResult = true;
 			std::string sFileA = U_TO_UTF8(m_sFile);
 
-			m_nDescriptor = open(sFileA.c_str(), O_WRONLY | O_EXCL);
+			m_nDescriptor = open(sFileA.c_str(), O_WRONLY | O_EXCL | O_CLOEXEC);
 			if (-1 == m_nDescriptor)
-				return true;
+				return false;
 
-			struct flock _lock;
-			memset(&_lock, 0, sizeof(_lock));
-			_lock.l_type   = F_WRLCK;
-			_lock.l_whence = SEEK_SET;
-			_lock.l_start  = 0;
-			_lock.l_len    = 0;
-			_lock.l_pid    = getpid();
+			struct flock _lock = DocumentLock(F_WRLCK);
 
-#ifdef _MAC
-			int ret = fcntl(m_nDescriptor, F_SETLK, &_lock);
-			bResult = (ret == 0) || (errno == EACCES) || (errno == EAGAIN);
-#else
-			bResult = (0 == fcntl(m_nDescriptor, F_SETLKW, &_lock));
-#endif
+			int nResult = fcntl(m_nDescriptor, F_OFD_SETLK, &_lock);
+			// macOS has no F_OFD_SETLK on network drives, but NFS has plain fcntl locks
+			if (0 != nResult && ENOTSUP == errno)
+				nResult = fcntl(m_nDescriptor, F_SETLK, &_lock);
 
-			if (bResult && m_pLockFiles && LockFileOwner::SomeoneElse == m_pLockFiles->Take())
+			// Only a lock someone else holds fails. Any other error means no locks on this
+			// file system (e.g. SMB on macOS); the descriptor still works.
+			if (0 != nResult && (EACCES == errno || EAGAIN == errno))
+			{
+				// not Unlock(): another locker of ours may hold the document, and its
+				// entry in CHandlesMonitor has to stay
+				close(m_nDescriptor);
+				m_nDescriptor = -1;
+				return false;
+			}
+
+			if (m_pLockFiles && LockFileOwner::SomeoneElse == m_pLockFiles->Take())
 			{
 				// someone else's lock file appeared after IsLockedBySomeoneElse()
 				Unlock();
 				return false;
 			}
 
-			CHandlesMonitor::Instance().Add(m_sFile);
-			return  bResult;
+			CHandlesMonitor::Instance().Add(m_sFile, m_nDescriptor);
+			return true;
 		}
 
 		bool Unlock() override
@@ -1117,19 +1134,9 @@ namespace NSSystem
 			if (-1 == m_nDescriptor)
 				return true;
 
-			struct flock _lock;
-			memset(&_lock, 0, sizeof(_lock));
-			_lock.l_type   = F_UNLCK;
-			_lock.l_whence = SEEK_SET;
-			_lock.l_start  = 0;
-			_lock.l_len    = 0;
-			_lock.l_pid    = getpid();
+			struct flock _lock = DocumentLock(F_UNLCK);
 
-#ifdef _MAC
-			fcntl(m_nDescriptor, F_SETLK, &_lock);
-#else
-			fcntl(m_nDescriptor, F_SETLKW, &_lock);
-#endif
+			fcntl(m_nDescriptor, F_OFD_SETLK, &_lock);
 
 			close(m_nDescriptor);
 			m_nDescriptor = -1;
@@ -1155,18 +1162,25 @@ namespace NSSystem
 				return lockType;
 			}
 
-			// Writable, yet it won't open for writing: e.g. on an SMB share Word's
-			// share mode denies it. It can't be saved in place either.
-			int nDescriptor = open(sFileA.c_str(), O_RDWR | O_EXCL);
-			if (-1 == nDescriptor)
-				return (ENOENT == errno) ? LockType::ltNone : LockType::ltLocked;
+			// The probe would meet our own lock, so a file we hold isn't probed;
+			// its lock files still are
+			if (!CHandlesMonitor::Instance().IsExistSameFile(file))
+			{
+				// Writable, yet it won't open for writing: e.g. on an SMB share Word's
+				// share mode denies it. It can't be saved in place either.
+				int nDescriptor = open(sFileA.c_str(), O_RDWR | O_EXCL);
+				if (-1 == nDescriptor)
+					return (ENOENT == errno) ? LockType::ltNone : LockType::ltLocked;
 
-			struct flock _lock;
-			memset(&_lock, 0, sizeof(_lock));
-			fcntl(nDescriptor, F_GETLK, &_lock);
-			if (F_WRLCK == (_lock.l_type & F_WRLCK))
-				lockType = LockType::ltLocked;
-			close(nDescriptor);
+				struct flock _lock;
+				memset(&_lock, 0, sizeof(_lock));
+				// Has to be set: 0 is F_RDLCK on Linux, but not a valid type on macOS.
+				// If fcntl fails (e.g. no lock support), it stays F_WRLCK.
+				_lock.l_type = F_WRLCK;
+				if (0 == fcntl(nDescriptor, F_GETLK, &_lock) && F_WRLCK == (_lock.l_type & F_WRLCK))
+					lockType = LockType::ltLocked;
+				close(nDescriptor);
+			}
 
 			if (lockType == LockType::ltNone && IsUseLockFile() &&
 				CDocumentLockFiles(file).IsLockedBySomeoneElse())

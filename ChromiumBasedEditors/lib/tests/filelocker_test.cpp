@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 #include <algorithm>
+#include <csignal>
 #include <memory>
 #include <string>
 #include <vector>
@@ -59,10 +60,10 @@ protected:
     std::wstring m_file;
 };
 
-// fcntl locks belong to a process and don't conflict with its own, so only
-// another process can see ours. 1: it sees a write lock, 0: it doesn't,
-// anything else: the check itself failed.
-int otherProcessSeesWriteLock(const std::wstring& file)
+// Asks from another process, as another program would. 1: it sees a write lock, 0: it doesn't,
+// anything else: the check itself failed. length: how much of the file to
+// check from its start, 0 is all of it.
+int otherProcessSeesWriteLock(const std::wstring& file, off_t length = 0)
 {
     const std::string fileA = U_TO_UTF8(file);
     const pid_t pid = fork();
@@ -72,6 +73,7 @@ int otherProcessSeesWriteLock(const std::wstring& file)
         struct flock lock = {};
         lock.l_type = F_WRLCK;
         lock.l_whence = SEEK_SET;
+        lock.l_len = length;
         if (-1 == fd || -1 == fcntl(fd, F_GETLK, &lock))
             _exit(2);
         _exit(F_UNLCK == lock.l_type ? 0 : 1);
@@ -110,6 +112,59 @@ TEST_F(FileLockerTest, LockHoldsAnFcntlLockAgainstOtherProcesses)
 
     ASSERT_TRUE(locker->Unlock());
     EXPECT_EQ(otherProcessSeesWriteLock(m_file), 0);
+}
+
+TEST_F(FileLockerTest, LockLeavesTheContentUnlocked)
+{
+    // An SMB server enforces a lock on the content against every reader, and
+    // against our own save if Linux sends it under another process id
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file));
+    ASSERT_TRUE(locker->Lock());
+    EXPECT_EQ(otherProcessSeesWriteLock(m_file, (off_t)1 << 40), 0);
+    EXPECT_EQ(otherProcessSeesWriteLock(m_file), 1);
+}
+
+TEST_F(FileLockerTest, FcntlLockOfAnotherProcessLocksTheFile)
+{
+    // e.g. a second instance of ours: its lock file looks like our own, so only
+    // the fcntl lock tells. Taken directly here, so there's no lock file at all.
+    int ready[2], done[2];
+    ASSERT_EQ(pipe(ready), 0);
+    ASSERT_EQ(pipe(done), 0);
+    const std::string fileA = U_TO_UTF8(m_file);
+    const pid_t pid = fork();
+    ASSERT_NE(pid, -1);
+    if (0 == pid)
+    {
+        close(done[1]);
+        const int fd = open(fileA.c_str(), O_WRONLY);
+        struct flock lock = {};
+        lock.l_type = F_WRLCK;
+        lock.l_whence = SEEK_SET;
+        char c = (-1 != fd && 0 == fcntl(fd, F_SETLK, &lock)) ? 1 : 0;
+        if (1 != write(ready[1], &c, 1))
+            _exit(1);
+        // until the test closes its end
+        const ssize_t n = read(done[0], &c, 1);
+        _exit(0 == n ? 0 : 1);
+    }
+    close(ready[1]);
+    close(done[0]);
+
+    char locked = 0;
+    EXPECT_EQ(read(ready[0], &locked, 1), 1);
+    EXPECT_EQ(locked, 1);
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file), NSSystem::LockType::ltLocked);
+    // refused right away, not waiting for the other process
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file));
+    EXPECT_FALSE(locker->Lock());
+    EXPECT_FALSE(NSSystem::CFileLocker::IsHandled(m_file));
+    EXPECT_FALSE(NSFile::CFileBinary::Exists(lockFile()));
+
+    close(ready[0]);
+    close(done[1]);
+    waitpid(pid, nullptr, 0);
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file), NSSystem::LockType::ltNone);
 }
 
 TEST_F(FileLockerTest, LockFileUsesTheLibreOfficeFormat)
@@ -252,6 +307,121 @@ TEST_F(FileLockerTest, WritableFileThatWontOpenForWritingIsLocked)
 TEST_F(FileLockerTest, MissingFileIsNotLocked)
 {
     EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_dir + L"/missing.docx"), NSSystem::LockType::ltNone);
+}
+
+// Closing any descriptor of a file drops all of a process's fcntl locks on it,
+// so checking a document we have open must not open it
+TEST_F(FileLockerTest, CheckingAFileWeHoldKeepsOurLock)
+{
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file));
+    ASSERT_TRUE(locker->Lock());
+
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file), NSSystem::LockType::ltNone);
+    EXPECT_EQ(otherProcessSeesWriteLock(m_file), 1);
+
+    // the same file by another path
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_dir + L"/./report.docx"), NSSystem::LockType::ltNone);
+    EXPECT_EQ(otherProcessSeesWriteLock(m_file), 1);
+    EXPECT_TRUE(NSFile::CFileBinary::Exists(lockFile()));
+}
+
+TEST_F(FileLockerTest, DocumentWeHoldIsKnownWithoutAskingForItsPath)
+{
+    // Its path can be on a share that is gone, where stat hangs. Here it's gone
+    // because the file was renamed.
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file));
+    ASSERT_TRUE(locker->Lock());
+
+    const std::wstring renamed = m_dir + L"/renamed.docx";
+    ASSERT_EQ(rename(U_TO_UTF8(m_file).c_str(), U_TO_UTF8(renamed).c_str()), 0);
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(renamed), NSSystem::LockType::ltNone);
+}
+
+TEST_F(FileLockerTest, LockSurvivesOtherUsesOfTheDocumentInOurProcess)
+{
+    // e.g. making a backup copy or hashing it. A plain fcntl lock is dropped when
+    // any descriptor of the file is closed.
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file));
+    ASSERT_TRUE(locker->Lock());
+
+    std::string content;
+    ASSERT_TRUE(NSFile::CFileBinary::ReadAllTextUtf8A(m_file, content));
+    EXPECT_EQ(otherProcessSeesWriteLock(m_file), 1);
+
+    const std::wstring renamed = m_dir + L"/renamed.docx";
+    ASSERT_EQ(rename(U_TO_UTF8(m_file).c_str(), U_TO_UTF8(renamed).c_str()), 0);
+    ASSERT_TRUE(NSFile::CFileBinary::ReadAllTextUtf8A(renamed, content));
+    EXPECT_EQ(otherProcessSeesWriteLock(renamed), 1);
+}
+
+TEST_F(FileLockerTest, SecondLockerOfOurProcessIsRefusedAndKeepsTheFirst)
+{
+    std::unique_ptr<NSSystem::CFileLocker> first(NSSystem::CFileLocker::Create(m_file));
+    std::unique_ptr<NSSystem::CFileLocker> second(NSSystem::CFileLocker::Create(m_file));
+    ASSERT_TRUE(first->Lock());
+    EXPECT_FALSE(second->Lock());
+    second.reset();
+
+    EXPECT_TRUE(NSSystem::CFileLocker::IsHandled(m_file));
+    EXPECT_TRUE(NSFile::CFileBinary::Exists(lockFile()));
+    EXPECT_EQ(otherProcessSeesWriteLock(m_file), 1);
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file), NSSystem::LockType::ltNone);
+}
+
+TEST_F(FileLockerTest, ProgramWeStartedDoesNotKeepTheLock)
+{
+    // We crash while a converter we started still runs
+    int out[2];
+    ASSERT_EQ(pipe(out), 0);
+    ASSERT_EQ(fcntl(out[1], F_SETFD, FD_CLOEXEC), 0);
+    const pid_t pid = fork();
+    ASSERT_NE(pid, -1);
+    if (0 == pid)
+    {
+        std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file));
+        const bool locked = locker->Lock();
+        const pid_t program = fork();
+        if (0 == program)
+        {
+            execlp("sleep", "sleep", "30", (char*)nullptr);
+            _exit(1);
+        }
+        const ssize_t n = write(out[1], &program, sizeof(program));
+        _exit(locked && n == sizeof(program) ? 0 : 1);
+    }
+
+    close(out[1]);
+    int status = -1;
+    waitpid(pid, &status, 0);
+    pid_t program = -1;
+    ASSERT_EQ(read(out[0], &program, sizeof(program)), (ssize_t)sizeof(program));
+    char end;
+    EXPECT_EQ(read(out[0], &end, 1), 0);    // the pipe ends when sleep has replaced the fork
+    EXPECT_EQ(status, 0);
+    EXPECT_EQ(otherProcessSeesWriteLock(m_file), 0);
+    kill(program, SIGKILL);
+    close(out[0]);
+}
+
+TEST_F(FileLockerTest, LockFailsWhenTheFileWontOpenForWriting)
+{
+    // a folder passes access(W_OK) and won't open for writing, as a document
+    // Word has open on an SMB share
+    const std::wstring folder = m_dir + L"/open-in-word.docx";
+    ASSERT_TRUE(NSDirectory::CreateDirectory(folder));
+
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(folder));
+    EXPECT_FALSE(locker->Lock());
+    EXPECT_FALSE(NSFile::CFileBinary::Exists(m_dir + L"/.~lock.open-in-word.docx#"));
+    EXPECT_FALSE(NSSystem::CFileLocker::IsHandled(folder));
+}
+
+TEST_F(FileLockerTest, LockFailsOnAMissingFile)
+{
+    const std::wstring missing = m_dir + L"/missing.docx";
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(missing));
+    EXPECT_FALSE(locker->Lock());
+    EXPECT_FALSE(NSFile::CFileBinary::Exists(m_dir + L"/.~lock.missing.docx#"));
 }
 
 // The lock holder's name, as IsLocked reports it
