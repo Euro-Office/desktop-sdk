@@ -145,3 +145,11 @@ add_core_gtest(
     SOURCES ${CMAKE_CURRENT_LIST_DIR}/pluginstore_test.cpp
     GTEST_MAIN
 )
+
+# Checks of the renderer's cloud methods; core's kernel has the XML writer and reader
+add_core_gtest(
+    NAME    ascdocumentscore_cloudportals_test
+    SOURCES ${CMAKE_CURRENT_LIST_DIR}/cloudportals_test.cpp ${SDK_SRC}/portalauthorization.cpp
+    LIBS    kernel
+    GTEST_MAIN
+)
