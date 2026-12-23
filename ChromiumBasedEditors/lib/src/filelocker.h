@@ -209,6 +209,7 @@ namespace NSSystem
 	private:
 		CLockFileLibre               m_oLibre;
 		std::unique_ptr<CLockFileMs> m_pMs;	// null if the format gets no owner file
+		std::shared_ptr<void>        m_pMsOpen;	// our owner file, open while we hold the document
 	};
 
 	class CFileLocker
