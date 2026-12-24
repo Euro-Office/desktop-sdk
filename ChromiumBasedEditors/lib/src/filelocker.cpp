@@ -812,6 +812,11 @@ namespace NSSystem
 	{
 		HANDLE m_nDescriptor;
 
+		HANDLE OpenDocument()
+		{
+			return CreateFileW(CorrectPathW(m_sFile).c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+		}
+
 	public:
 		CFileLockerWin(const std::wstring& file, const std::wstring& fullName = L"") : CFileLocker(file, fullName)
 		{
@@ -832,9 +837,7 @@ namespace NSSystem
 			}
 
 			bool bResult = true;
-			std::wstring sFileFull = CorrectPathW(m_sFile);
-			DWORD dwFileAttributes = 0; //GetFileAttributesW(sFileFull.c_str());
-			m_nDescriptor = CreateFileW(sFileFull.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_EXISTING, dwFileAttributes, NULL);
+			m_nDescriptor = OpenDocument();
 			if (m_nDescriptor != NULL && m_nDescriptor != INVALID_HANDLE_VALUE)
 			{
 				// TODO: проверить/удалить этот код, лок файла работает
@@ -875,6 +878,24 @@ namespace NSSystem
 			if (m_pLockFiles)
 				m_pLockFiles->Release();
 			return bResult;
+		}
+
+		// On a network drive another computer can rename a new file over the one we
+		// hold open. Our handle then still writes to the old file, without an error,
+		// and the save is lost. The file id, size and time come from Windows' cache and
+		// can look unchanged, so always open the path again. A local file can't be
+		// replaced while we hold it.
+		bool StartWrite() override
+		{
+			FILE_REMOTE_PROTOCOL_INFO oRemote;
+			if (INVALID_HANDLE_VALUE != m_nDescriptor &&
+				GetFileInformationByHandleEx(m_nDescriptor, FileRemoteProtocolInfo, &oRemote, sizeof(oRemote)))
+			{
+				// not Unlock(): our lock files stay
+				CloseHandle(m_nDescriptor);
+				m_nDescriptor = OpenDocument();
+			}
+			return INVALID_HANDLE_VALUE != m_nDescriptor;
 		}
 
 		bool SeekFile(DWORD dwPosition) override
