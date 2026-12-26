@@ -125,6 +125,14 @@ add_core_gtest(
     GTEST_MAIN
 )
 
+# Header only, no CEF needed
+add_core_gtest(
+    NAME    ascdocumentscore_openbinaryasnew_test
+    SOURCES ${CMAKE_CURRENT_LIST_DIR}/openbinaryasnew_test.cpp
+    LIBS    kernel
+    GTEST_MAIN
+)
+
 # Which requests get a cloud's Authorization header; needs neither CEF nor core
 add_core_gtest(
     NAME    ascdocumentscore_portalauthorization_test

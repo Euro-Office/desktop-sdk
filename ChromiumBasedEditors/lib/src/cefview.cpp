@@ -72,6 +72,7 @@
 
 #include "./cefwrapper/client_scheme.h"
 #include "./mailto.h"
+#include "./openbinaryasnew.h"
 
 #include <boost/regex.hpp>
 
@@ -5118,7 +5119,8 @@ public:
 	}
 	else if ("on_open_binary_as_new" == message_name)
 	{
-		std::wstring sUrl = L"ascdesktop://open_binary_as_new/" + std::to_wstring(m_pParent->GetId());
+		static int nOpenBinaryAsNewCounter = 0;
+		std::wstring sUrl = NSOpenBinaryAsNew::GetUrl(m_pParent->GetId(), ++nOpenBinaryAsNewCounter, args->GetInt(0));
 
 		NSEditorApi::CAscCreateTab* pData = new NSEditorApi::CAscCreateTab();
 		pData->put_Url(sUrl);
@@ -7146,9 +7148,12 @@ void CCefView::load(const std::wstring& urlInputSrc)
 	else if (0 == urlInput.find(L"ascdesktop://merge/"))
 		nComparingMode = 1;
 
-	if (0 == urlInput.find(L"ascdesktop://open_binary_as_new/"))
+	if (NSOpenBinaryAsNew::IsUrl(urlInput))
 	{
-		((CCefViewEditor*)this)->OpenCopyAsRecoverFile(std::stoi(urlInput.substr(32)));
+		int nParentId = -1;
+		int nBinary = 0;
+		if (NSOpenBinaryAsNew::ParseUrl(urlInput, nParentId, nBinary))
+			((CCefViewEditor*)this)->OpenCopyAsRecoverFile(nParentId, nBinary);
 		return;
 	}
 
@@ -8985,8 +8990,12 @@ void CCefViewEditor::CreateLocalFile(const AscEditorType& nFileFormatSrc, const 
 
 	return CreateLocalFile(nFileFormatSrc, sName, sPath);
 }
-bool CCefViewEditor::OpenCopyAsRecoverFile(const int& nIdSrc)
+bool CCefViewEditor::OpenCopyAsRecoverFile(const int& nIdSrc, const int& nBinary)
 {
+	CCefView* pViewSrc = m_pInternal->m_pManager->GetViewById(nIdSrc);
+	if (!pViewSrc)
+		return false;
+
 	std::wstring sNewRecoveryDir = NSFile::CFileBinary::CreateTempFileWithUniqueName(GetAppManager()->m_oSettings.recover_path, L"DE_");
 	if (NSFile::CFileBinary::Exists(sNewRecoveryDir))
 		NSFile::CFileBinary::Remove(sNewRecoveryDir);
@@ -8995,22 +9004,24 @@ bool CCefViewEditor::OpenCopyAsRecoverFile(const int& nIdSrc)
 	if (nPosPoint != std::wstring::npos && nPosPoint > GetAppManager()->m_oSettings.recover_path.length())
 		sNewRecoveryDir = sNewRecoveryDir.substr(0, nPosPoint);
 
-	CCefView* pViewSrc = m_pInternal->m_pManager->GetViewById(nIdSrc);
-	if (!pViewSrc)
+	sNewRecoveryDir = NSOpenBinaryAsNew::CreateNewFolder(sNewRecoveryDir);
+	if (sNewRecoveryDir.empty())
 		return false;
 
 	NSDirectory::CopyDirectory(pViewSrc->m_pInternal->m_oLocalInfo.m_oInfo.m_sRecoveryDir, sNewRecoveryDir);
 
 	std::wstring sBinFile = sNewRecoveryDir + L"/EditorForCompare.bin";
-	bool bIsOpenCopy = false;
-	if (!NSFile::CFileBinary::Exists(sBinFile))
-	{
-		sBinFile = sNewRecoveryDir + L"/EditorForAsLocal.bin";
-		bIsOpenCopy = true;
-	}
+	bool bIsOpenCopy = (0 != nBinary) || !NSFile::CFileBinary::Exists(sBinFile);
+	bool bIsInstalled = true;
 
+	if (0 != nBinary)
+	{
+		bIsInstalled = NSOpenBinaryAsNew::InstallBinary(pViewSrc->m_pInternal->m_oLocalInfo.m_oInfo.m_sRecoveryDir, sNewRecoveryDir, nBinary);
+		if (sNewRecoveryDir.empty())
+			return false;
+	}
 	// check on cloud crypto
-	if (NSFile::CFileBinary::Exists(sBinFile))
+	else if (NSFile::CFileBinary::Exists(sBinFile))
 	{
 		if (NSFile::CFileBinary::Exists(sNewRecoveryDir + L"/Editor.bin"))
 			NSFile::CFileBinary::Remove(sNewRecoveryDir + L"/Editor.bin");
@@ -9049,6 +9060,10 @@ bool CCefViewEditor::OpenCopyAsRecoverFile(const int& nIdSrc)
 		sParams += (L"&" + sAdditionalParams);
 
 	m_pInternal->m_oLocalInfo.m_oInfo.m_sFileSrc = NSFile::GetFileName(pViewSrc->m_pInternal->m_oLocalInfo.m_oInfo.m_sFileSrc);
+	// Without Editor.bin the converter reads m_sFileSrc. A name alone could be the source
+	// document in the working directory; in the empty folder it's a missing file, an error.
+	if (!bIsInstalled)
+		m_pInternal->m_oLocalInfo.m_oInfo.m_sFileSrc = sNewRecoveryDir + L"/" + m_pInternal->m_oLocalInfo.m_oInfo.m_sFileSrc;
 	NSStringUtils::string_replace(m_pInternal->m_oLocalInfo.m_oInfo.m_sFileSrc, L"\\", L"/");
 
 	m_pInternal->m_oLocalInfo.m_oInfo.m_sRecoveryDir = sNewRecoveryDir;
