@@ -3515,11 +3515,17 @@ public:
 				}
 			}
 
-			// нужно ли показывать диалог?
-			// 1) файл новый/восстановленный, т.е. некуда пока сохранять
+			// whether to show the dialog?
+			// 1) the file is new/recovered, i.e. there is nowhere to save yet
 			// 2) saveAs
-			// 3) текущий формат не поддерживает сохранение
+			// 3) the current format does not support saving
 			bool bIsNeedSaveDialog = bIsNeedSave || bIsSaveAs || (!m_pParent->m_pInternal->LocalFile_IsSupportSaveCurrentFormat());
+
+			// 4) another program changed the file: the app asks whether to overwrite it
+			bool bIsFileChanged = !bIsNeedSaveDialog && m_pParent->m_pInternal->m_sCloudCryptSrc.empty() &&
+				m_pParent->m_pInternal->m_oConverterToEditor.m_oSnapshot.IsChanged(m_pParent->m_pInternal->m_oLocalInfo.m_oInfo.m_sFileSrc);
+			if (bIsFileChanged)
+				bIsNeedSaveDialog = true;
 
 			CApplicationManagerAdditionalBase* pAdditional = pManager->m_pInternal->m_pAdditional;
 			if (pAdditional)
@@ -3550,6 +3556,7 @@ public:
 					m_pParent->m_pInternal->LocalFile_GetSupportSaveFormats(pData->get_SupportFormats());
 				else
 					pData->get_SupportFormats().push_back(nSaveFileType);
+				pData->put_IsFileChanged(bIsFileChanged);
 				pEvent->m_pData = pData;
 
 				pListener->OnEvent(pEvent);
@@ -3657,6 +3664,9 @@ public:
 			}
 			}
 
+			NSSystem::CFileSnapshot& oSnapshot = m_pParent->m_pInternal->m_oConverterToEditor.m_oSnapshot;
+			const bool bIsFileChanged = oSnapshot.IsChanged(sFile);
+
 			NSOOXMLPassword::COOXMLZipDirectory oZIP(m_pParent->GetAppManager());
 			oZIP.Open(sFile, sPassword);
 
@@ -3696,6 +3706,13 @@ public:
 			}
 			int nRetValue = oZIP.Close((0 == nSignError) ? false : true);
 
+			// our own change; one of another program is still to be asked about
+			if (0 == nRetValue && 0 == nSignError && !bIsFileChanged)
+			{
+				oSnapshot.Take(sFile);
+				oSnapshot.SetHash(NSSystem::CFileSnapshot::GetHash(sFile));
+			}
+
 			if (0 == nRetValue && 0 == nSignError)
 			{
 				CefRefPtr<CefProcessMessage> messageOut = CefProcessMessage::Create("on_signature_update_signatures");
@@ -3723,6 +3740,9 @@ public:
 			std::wstring sFile = m_pParent->m_pInternal->m_oLocalInfo.m_oInfo.m_sFileSrc;
 			std::wstring sPassword = m_pParent->m_pInternal->m_oLocalInfo.m_oInfo.m_sPassword;
 
+			NSSystem::CFileSnapshot& oSnapshot = m_pParent->m_pInternal->m_oConverterToEditor.m_oSnapshot;
+			const bool bIsFileChanged = oSnapshot.IsChanged(sFile);
+
 			NSOOXMLPassword::COOXMLZipDirectory oZIP(m_pParent->GetAppManager());
 			oZIP.Open(sFile, sPassword);
 
@@ -3745,6 +3765,13 @@ public:
 			}
 
 			int nRetValue = oZIP.Close();
+
+			// our own change; one of another program is still to be asked about
+			if (0 == nRetValue && !bIsFileChanged)
+			{
+				oSnapshot.Take(sFile);
+				oSnapshot.SetHash(NSSystem::CFileSnapshot::GetHash(sFile));
+			}
 
 			if (0 == nRetValue)
 			{
@@ -6470,6 +6497,7 @@ void CCefView_Private::LocalFile_SaveEnd(int nError, const std::wstring& sPass)
 			m_oLocalInfo.m_oInfo.m_nCurrentFileFormat = m_oConverterFromEditor.m_oInfo.m_nCurrentFileFormat;
 
 			CheckLockLocalFile();
+			m_oConverterToEditor.m_oSnapshot.TakeSaved(m_oLocalInfo.m_oInfo.m_sFileSrc, m_oConverterFromEditor.m_oSaved);
 
 			// информация для recover
 			std::wstring sNameInfo = m_oLocalInfo.m_oInfo.m_sRecoveryDir + L"/asc_name.info";
