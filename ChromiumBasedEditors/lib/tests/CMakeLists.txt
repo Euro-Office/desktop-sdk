@@ -145,3 +145,12 @@ add_core_gtest(
     SOURCES ${CMAKE_CURRENT_LIST_DIR}/pluginstore_test.cpp
     GTEST_MAIN
 )
+
+# Whether another program changed the document's file
+add_core_gtest(
+    NAME    ascdocumentscore_filesnapshot_test
+    SOURCES ${CMAKE_CURRENT_LIST_DIR}/filesnapshot_test.cpp ${SDK_SRC}/filesnapshot.cpp
+    LIBS    kernel ooxmlsignature
+    GTEST_MAIN
+)
+target_compile_definitions(ascdocumentscore_filesnapshot_test PRIVATE DESKTOP_NO_USE_DYNAMIC_LIBRARY)

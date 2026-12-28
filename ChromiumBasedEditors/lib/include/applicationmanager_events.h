@@ -33,6 +33,11 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+/*
+ * SPDX-FileCopyrightText: Euro-Office contributors
+ * Modified by Euro-Office contributors, see MODIFICATIONS.txt
+ */
+
 #ifndef APPLICATION_MANAGER_EVENTS_H
 #define APPLICATION_MANAGER_EVENTS_H
 
@@ -1027,6 +1032,7 @@ namespace NSEditorApi
 		int m_nId;
 		int m_nFileType;
 		std::wstring m_sPath;
+		bool m_bIsFileChanged;
 		std::vector<int> m_arSupportFormats;
 
 	public:
@@ -1034,6 +1040,7 @@ namespace NSEditorApi
 		{
 			m_nId  = -1;
 			m_nFileType = 0;
+			m_bIsFileChanged = false;
 		}
 		virtual ~CAscLocalSaveFileDialog()
 		{
@@ -1042,6 +1049,9 @@ namespace NSEditorApi
 		LINK_PROPERTY_INT(Id)
 		LINK_PROPERTY_INT(FileType)
 		LINK_PROPERTY_STRING(Path)
+		// Another program changed the file since we opened or saved it: ask whether to
+		// overwrite it. To overwrite, reply with the same Path and FileType.
+		LINK_PROPERTY_BOOL(IsFileChanged)
 
 		std::vector<int>& get_SupportFormats()
 		{
