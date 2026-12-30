@@ -79,6 +79,16 @@ namespace NSSystem
 		SomeoneElse
 	};
 
+	// Someone else's LibreOffice lock file, when it is all that locks the document:
+	// nothing has the document itself locked, so their app may be long gone
+	struct ForeignLockFile
+	{
+		bool found = false;
+		std::wstring host;
+		std::wstring date;		// as written in the file, by LibreOffice and us "dd.mm.yyyy hh:mm"
+		std::string  content;	// the whole file, to notice that it was written again
+	};
+
 	// One lock file next to a document. It remembers what it wrote, so it
 	// removes only a file that is still its own.
 	class CLockFile
@@ -96,6 +106,9 @@ namespace NSSystem
 
 	protected:
 		CLockFile(const std::wstring& path, LockFileAccess access);
+
+		// Removes the file if it still holds these bytes
+		bool RemoveIfHolds(const std::string& content) const;
 
 		virtual std::string Serialize() const = 0;
 
@@ -124,6 +137,10 @@ namespace NSSystem
 		// The name of the user in the lock file there now: the full name, else the
 		// login name; empty if there is no lock file
 		std::wstring GetFullName() const;
+		// The lock file there now, if it is someone else's and we can read it
+		ForeignLockFile GetForeign() const;
+		// Removes the lock file GetForeign() returned, unless it was written again since
+		bool RemoveForeign(const ForeignLockFile& foreign) const;
 		// Writes our lock file, without overwriting someone else's, and returns who
 		// holds it afterwards. Us: written, or our own old one refreshed. None: no lock
 		// file can be written here (e.g. a read-only folder). SomeoneElse: theirs is
@@ -198,6 +215,10 @@ namespace NSSystem
 		// The name of whoever holds the lock files, if they aren't ours: the full
 		// name in the LibreOffice lock file, else the owner file's user name
 		std::wstring GetOwnerName() const;
+		// See CLockFileLibre. The owner file stays: it doesn't lock, and may be
+		// another document's.
+		ForeignLockFile GetForeign() const;
+		bool RemoveForeign(const ForeignLockFile& foreign) const;
 		// Takes the LibreOffice lock file (see CLockFileLibre::Take), and only once
 		// it's ours writes the owner file, replacing only one with our name beside
 		// our stale LibreOffice lock file. A failed owner file doesn't fail the
@@ -236,7 +257,12 @@ namespace NSSystem
 		virtual bool IsEmpty();
 
 		// owner: set to the lock holder's name if the file is locked and lock files name one
-		static LockType IsLocked(const std::wstring& file, std::wstring* owner = nullptr);
+		// foreign: found is set if the document itself isn't locked and only that lock file is in the way
+		static LockType IsLocked(const std::wstring& file, std::wstring* owner = nullptr, ForeignLockFile* foreign = nullptr);
+		// Removes the lock file IsLocked() returned in foreign, so that Lock() can take
+		// the document. false, and nothing is removed, if by now the document itself is
+		// locked or the lock file was written again.
+		static bool RemoveForeignLockFile(const std::wstring& file, const ForeignLockFile& foreign);
 		static CFileLocker* Create(const std::wstring& file, const std::wstring& fullName = L"");
 
 		static bool IsHandled(const std::wstring& file);

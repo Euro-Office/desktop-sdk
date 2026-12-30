@@ -176,21 +176,22 @@ namespace NSSystem
 		{
 			auto now = std::chrono::system_clock::now();
 			std::time_t time_t = std::chrono::system_clock::to_time_t(now);
-			std::tm utc_tm = {};
+			// local time, as LibreOffice writes and shows it
+			std::tm local_tm = {};
 
 #ifdef _WIN32
-			gmtime_s(&utc_tm, &time_t);
+			localtime_s(&local_tm, &time_t);
 #else
-			gmtime_r(&time_t, &utc_tm);
+			localtime_r(&time_t, &local_tm);
 
 #endif
 			std::ostringstream stream;
 			stream << std::setfill('0')
-				<< std::setw(2) << utc_tm.tm_mday << "."
-				<< std::setw(2) << (utc_tm.tm_mon + 1) << "."
-				<< (utc_tm.tm_year + 1900) << " "
-				<< std::setw(2) << utc_tm.tm_hour << ":"
-				<< std::setw(2) << utc_tm.tm_min;
+				<< std::setw(2) << local_tm.tm_mday << "."
+				<< std::setw(2) << (local_tm.tm_mon + 1) << "."
+				<< (local_tm.tm_year + 1900) << " "
+				<< std::setw(2) << local_tm.tm_hour << ":"
+				<< std::setw(2) << local_tm.tm_min;
 
 			m_date = stream.str();
 		}
@@ -369,10 +370,18 @@ namespace NSSystem
 
 	void CLockFile::Release()
 	{
-		std::string current;
-		if (!m_sWritten.empty() && ReadLockFile(m_sPath, m_eAccess, current) && current == m_sWritten)
-			RemoveLockFile(m_sPath, m_eAccess);
+		if (!m_sWritten.empty())
+			RemoveIfHolds(m_sWritten);
 		m_sWritten.clear();
+	}
+
+	bool CLockFile::RemoveIfHolds(const std::string& content) const
+	{
+		std::string current;
+		if (!ReadLockFile(m_sPath, m_eAccess, current) || current != content)
+			return false;
+		RemoveLockFile(m_sPath, m_eAccess);
+		return !Exists();
 	}
 
 	std::wstring CLockFile::DocumentName(const std::wstring& document, LockFileAccess access)
@@ -544,6 +553,25 @@ namespace NSSystem
 		existing.Load();
 		const std::wstring name = TrimOwnerName(UTF8_TO_U(UnescapeLockField(existing.m_full_name)));
 		return name.empty() ? TrimOwnerName(UTF8_TO_U(UnescapeLockField(existing.m_user))) : name;
+	}
+
+	ForeignLockFile CLockFileLibre::GetForeign() const
+	{
+		ForeignLockFile foreign;
+		if (LockFileOwner::SomeoneElse != GetOwner() || !ReadLockFile(m_sPath, m_eAccess, foreign.content))
+			return foreign;
+
+		CLockFileLibre existing(*this);
+		existing.Load();
+		foreign.found = true;
+		foreign.host  = TrimOwnerName(UTF8_TO_U(UnescapeLockField(existing.m_host)));
+		foreign.date  = TrimOwnerName(UTF8_TO_U(UnescapeLockField(existing.m_date)));
+		return foreign;
+	}
+
+	bool CLockFileLibre::RemoveForeign(const ForeignLockFile& foreign) const
+	{
+		return foreign.found && RemoveIfHolds(foreign.content);
 	}
 
 	LockFileOwner CLockFileLibre::Take()
@@ -747,6 +775,16 @@ namespace NSSystem
 		return name;
 	}
 
+	ForeignLockFile CDocumentLockFiles::GetForeign() const
+	{
+		return m_oLibre.GetForeign();
+	}
+
+	bool CDocumentLockFiles::RemoveForeign(const ForeignLockFile& foreign) const
+	{
+		return m_oLibre.RemoveForeign(foreign);
+	}
+
 	LockFileOwner CDocumentLockFiles::Take()
 	{
 		// Only an owner file with our name beside our own stale LibreOffice lock
@@ -942,6 +980,7 @@ namespace NSSystem
 			return true;
 		}
 
+		// Whether the document itself is locked; the lock files are for CFileLocker::IsLocked
 		static LockType IsLockedInternal(const std::wstring& file)
 		{
 			LockType lockType = LockType::ltNone;
@@ -964,10 +1003,6 @@ namespace NSSystem
 				}
 			}
 			CloseHandle(hFile);
-
-			if (lockType == LockType::ltNone && IsUseLockFile() &&
-				CDocumentLockFiles(file).IsLockedBySomeoneElse())
-				return LockType::ltLocked;
 
 			return lockType;
 		}
@@ -1151,6 +1186,7 @@ namespace NSSystem
 			return true;
 		}
 
+		// Whether the document itself is locked; the lock files are for CFileLocker::IsLocked
 		static LockType IsLockedInternal(const std::wstring& file)
 		{
 			LockType lockType = LockType::ltNone;
@@ -1162,8 +1198,7 @@ namespace NSSystem
 				return lockType;
 			}
 
-			// The probe would meet our own lock, so a file we hold isn't probed;
-			// its lock files still are
+			// The probe would meet our own lock, so a file we hold isn't probed
 			if (!CHandlesMonitor::Instance().IsExistSameFile(file))
 			{
 				// Writable, yet it won't open for writing: e.g. on an SMB share Word's
@@ -1181,10 +1216,6 @@ namespace NSSystem
 					lockType = LockType::ltLocked;
 				close(nDescriptor);
 			}
-
-			if (lockType == LockType::ltNone && IsUseLockFile() &&
-				CDocumentLockFiles(file).IsLockedBySomeoneElse())
-				return LockType::ltLocked;
 
 			return lockType;
 		}
@@ -1387,6 +1418,7 @@ namespace NSSystem
 			return true;
 		}
 
+		// Whether the document itself is locked; the lock files are for CFileLocker::IsLocked
 		static LockType IsLockedInternal(const std::wstring& file)
 		{
 			LockType lockType = LockType::ltNone;
@@ -1396,10 +1428,6 @@ namespace NSSystem
 			if (!pLocker->Lock())
 				lockType = LockType::ltReadOnly;	// ltLocked
 			delete pLocker;
-
-			if (lockType == LockType::ltNone && IsUseLockFile() &&
-				CDocumentLockFiles(file, LockFileAccess::Gio).IsLockedBySomeoneElse())
-				return LockType::ltLocked;
 
 			return lockType;
 		}
@@ -1436,7 +1464,7 @@ namespace NSSystem
 
 namespace NSSystem
 {
-	LockType CFileLocker::IsLocked(const std::wstring& file, std::wstring* owner)
+	LockType CFileLocker::IsLocked(const std::wstring& file, std::wstring* owner, ForeignLockFile* foreign)
 	{
 		LockType lockType = LockType::ltNone;
 		LockFileAccess access = LockFileAccess::Local;
@@ -1458,9 +1486,36 @@ namespace NSSystem
         lockType = NSSystem::CFileLockerFCNTL::IsLockedInternal(file);
 #endif
 #endif
+		if (foreign)
+			*foreign = ForeignLockFile();
+
+		const CDocumentLockFiles lockFiles(file, access);
+		if (LockType::ltNone == lockType && lockFiles.IsLockedBySomeoneElse())
+		{
+			lockType = LockType::ltLocked;
+			if (foreign)
+				*foreign = lockFiles.GetForeign();
+		}
+
 		if (owner)
-			*owner = (LockType::ltLocked == lockType) ? CDocumentLockFiles(file, access).GetOwnerName() : L"";
+			*owner = (LockType::ltLocked == lockType) ? lockFiles.GetOwnerName() : L"";
 		return lockType;
+	}
+
+	bool CFileLocker::RemoveForeignLockFile(const std::wstring& file, const ForeignLockFile& foreign)
+	{
+		ForeignLockFile current;
+		if (LockType::ltNone == IsLocked(file, nullptr, &current))
+			return true;	// they closed the document in the meantime
+		if (!current.found)
+			return false;
+
+#if defined(LOCKER_USE_GIO)
+		const LockFileAccess access = IsLocalFile(file) ? LockFileAccess::Local : LockFileAccess::Gio;
+#else
+		const LockFileAccess access = LockFileAccess::Local;
+#endif
+		return CDocumentLockFiles(file, access).RemoveForeign(foreign);
 	}
 
 	CFileLocker* CFileLocker::Create(const std::wstring& file, const std::wstring& fullName)

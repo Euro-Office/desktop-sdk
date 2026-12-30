@@ -1956,6 +1956,18 @@ if (main.DisableVersionHistory) main.DisableVersionHistory(); \
 				SEND_MESSAGE_TO_BROWSER_PROCESS(message);
 				return true;
 			}
+			else if (name == "LocalFileOverrideLock")
+			{
+				CefRefPtr<CefProcessMessage> message = CefProcessMessage::Create("onlocaldocument_overridelock");
+				SEND_MESSAGE_TO_BROWSER_PROCESS(message);
+				return true;
+			}
+			else if (name == "LocalFileReload")
+			{
+				CefRefPtr<CefProcessMessage> message = CefProcessMessage::Create("onlocaldocument_reload");
+				SEND_MESSAGE_TO_BROWSER_PROCESS(message);
+				return true;
+			}
 			else if (name == "LocalFileGetSourcePath")
 			{
 				retval = CefV8Value::CreateString(m_sLocalFileSrc);
@@ -5419,7 +5431,7 @@ if (targetElem) { targetElem.dispatchEvent(event); }})();";
 
 			CefRefPtr<CefV8Handler> handler = pWrapper;
 
-#define EXTEND_METHODS_COUNT 198
+#define EXTEND_METHODS_COUNT 200
 			const char* methods[EXTEND_METHODS_COUNT] = {
 				"Copy",
 				"Paste",
@@ -5483,6 +5495,8 @@ if (targetElem) { targetElem.dispatchEvent(event); }})();";
 				"LocalFileGetCurrentChangesIndex",
 
 				"LocalFileSave",
+				"LocalFileOverrideLock",
+				"LocalFileReload",
 
 				"LocalFileGetSourcePath",
 				"LocalFileSetSourcePath",
@@ -5963,12 +5977,20 @@ else if (window.editor) window.editor.asc_nativePrint(undefined, undefined";
 
 					std::wstring sSignatures = message->GetArgumentList()->GetString(3).ToWString();
 					NSSystem::LockType eLockType = static_cast<NSSystem::LockType>(message->GetArgumentList()->GetInt(4));
-					// From a lock file anyone may write: escape it for the JS string literal below
-					std::string sLockOwner = message->GetArgumentList()->GetString(5).ToString();
-					NSStringUtils::string_replaceA(sLockOwner, "\\", "\\\\");
-					NSStringUtils::string_replaceA(sLockOwner, "\"", "\\\"");
-					NSStringUtils::string_replaceA(sLockOwner, "\r", "");
-					NSStringUtils::string_replaceA(sLockOwner, "\n", "");
+					// From a lock file anyone may write: escape it for the JS string literals below
+					auto getLockText = [&message](int nIndex)
+					{
+						std::string sText = message->GetArgumentList()->GetString(nIndex).ToString();
+						NSStringUtils::string_replaceA(sText, "\\", "\\\\");
+						NSStringUtils::string_replaceA(sText, "\"", "\\\"");
+						NSStringUtils::string_replaceA(sText, "\r", "");
+						NSStringUtils::string_replaceA(sText, "\n", "");
+						return "\"" + sText + "\"";
+					};
+					const std::string sLockOwner = getLockText(5);
+					// only a lock file is in the way: the editor may offer to override it
+					const std::string sLockFile = message->GetArgumentList()->GetBool(6)
+						? "{\"host\":" + getLockText(7) + ",\"date\":" + getLockText(8) + "}" : "null";
 					NSStringUtils::string_replace(sSignatures, L"\"", L"\\\"");
 
 					if (bIsSaved)
@@ -6026,7 +6048,7 @@ else if (window.editor) window.editor.asc_nativePrint(undefined, undefined";
 						_frame->ExecuteJavaScript(
 							"(function(){var _editor = window[\"editor\"]; if (!_editor && window[\"Asc\"]) _editor = window[\"Asc\"][\"editor\"]; if (_editor && _editor.asc_setLocalRestrictions) "
 							"_editor.asc_setLocalRestrictions(" +
-								std::to_string(static_cast<int>(eLockType)) + ", true, \"" + sLockOwner + "\");})();",
+								std::to_string(static_cast<int>(eLockType)) + ", true, " + sLockOwner + ", " + sLockFile + ");})();",
 							_frame->GetURL(), 0);
 					}
 
@@ -6081,6 +6103,18 @@ else if (window.editor) window.editor.asc_nativePrint(undefined, undefined";
 
 				std::string sCode = sCodeFunc + U_TO_UTF8(sFolder) + "\", \"" + sFileData + "\", " + std::to_string(nFileDataLen) + ", " + sImageMap + ");";
 				_frame->ExecuteJavaScript(sCode, _frame->GetURL(), 0);
+				return true;
+			}
+			else if (sMessageName == "onlocaldocument_overridelockend")
+			{
+				CefRefPtr<CefFrame> _frame = GetEditorFrame(browser);
+				if (!_frame)
+					_frame = browser->GetMainFrame();
+				if (_frame)
+				{
+					const std::string sResult = message->GetArgumentList()->GetBool(0) ? "true" : "false";
+					_frame->ExecuteJavaScript("window.DesktopOfflineAppDocumentOverrideLockEnd(" + sResult + ");", _frame->GetURL(), 0);
+				}
 				return true;
 			}
 			else if (sMessageName == "onlocaldocument_onsaveend")

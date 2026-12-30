@@ -1085,6 +1085,8 @@ public:
 	bool m_bIsLocalFileLocked; // залочен ли файл?
 	NSSystem::CLocalFileLocker* m_pLocalFileLocker; // класс для лока открытых файлов
 
+	NSSystem::ForeignLockFile m_oForeignLockFile; // the lock file the user may override, see LocalFile_OverrideLock
+
 	NSSystem::CLocalFileLocker* m_pLockRecover; // для корректнрой работы рековеров в не singleapplication mode
 
 	std::string m_sVersionForReporter;
@@ -1532,6 +1534,9 @@ public:
 	}
 
 	void LocalFile_End();
+	bool LocalFile_OverrideLock();
+	void LocalFile_CreateRecoveryDir();
+	void LocalFile_Reload();
 	void LocalFile_SaveEnd(int nError, const std::wstring& sPass = L"");
 
 	bool LocalFileSaveEnd_CheckSaveAs();
@@ -3502,6 +3507,18 @@ public:
 		else if (message_name == "onlocaldocument_templates")
 		{
 			pManager->m_pInternal->m_oTemplatesCache.SetProps(args->GetString(0).ToWString(), args->GetInt(1));
+			return true;
+		}
+		else if (message_name == "onlocaldocument_overridelock")
+		{
+			CefRefPtr<CefProcessMessage> messageOut = CefProcessMessage::Create("onlocaldocument_overridelockend");
+			messageOut->GetArgumentList()->SetBool(0, m_pParent->m_pInternal->LocalFile_OverrideLock());
+			SEND_MESSAGE_TO_RENDERER_PROCESS(browser, messageOut);
+			return true;
+		}
+		else if (message_name == "onlocaldocument_reload")
+		{
+			m_pParent->m_pInternal->LocalFile_Reload();
 			return true;
 		}
 		else if (message_name == "onlocaldocument_onsavestart")
@@ -6387,7 +6404,7 @@ void CCefView_Private::LocalFile_End()
 	NSSystem::LockType isLocked = NSSystem::LockType::ltNone;
 	std::wstring sLockOwner;
 	if (m_oLocalInfo.m_oInfo.m_bIsSaved)
-		isLocked = NSSystem::CLocalFileLocker::IsLocked(m_oLocalInfo.m_oInfo.m_sFileSrc, &sLockOwner);
+		isLocked = NSSystem::CLocalFileLocker::IsLocked(m_oLocalInfo.m_oInfo.m_sFileSrc, &sLockOwner, &m_oForeignLockFile);
 	
 	// locked since IsLocked, or it won't open for writing
 	if (NSSystem::LockType::ltNone == isLocked && !CheckLockLocalFile())
@@ -6399,6 +6416,9 @@ void CCefView_Private::LocalFile_End()
 
 	message->GetArgumentList()->SetInt(4, (int)isLocked);
 	message->GetArgumentList()->SetString(5, sLockOwner);
+	message->GetArgumentList()->SetBool(6, m_oForeignLockFile.found);
+	message->GetArgumentList()->SetString(7, m_oForeignLockFile.host);
+	message->GetArgumentList()->SetString(8, m_oForeignLockFile.date);
 	
 	if (NSSystem::LockType::ltNone != isLocked)
 		m_oLocalInfo.m_oInfo.m_bIsSaved = false;
@@ -6406,6 +6426,71 @@ void CCefView_Private::LocalFile_End()
 	SEND_MESSAGE_TO_RENDERER_PROCESS(m_handler->GetBrowser(), message);
 
 	m_oLocalInfo.m_oInfo.m_nCounterConvertion = 1; // for reload enable
+}
+
+// The user confirmed that a document opened as locked, with only someone else's
+// lock file in the way, should be edited anyway. false: it stays as it was opened.
+bool CCefView_Private::LocalFile_OverrideLock()
+{
+	const NSSystem::ForeignLockFile oForeign = m_oForeignLockFile;
+	m_oForeignLockFile = NSSystem::ForeignLockFile();
+
+	const std::wstring& sFile = m_oLocalInfo.m_oInfo.m_sFileSrc;
+	if (!oForeign.found || !NSFile::CFileBinary::Exists(sFile))
+		return false;
+
+	// The editor shows the document as it was before the question: with someone
+	// else's changes in the file by now, saving would undo them
+	if (m_oConverterToEditor.m_oSnapshot.IsChanged(sFile))
+		return false;
+
+	if (!NSSystem::CFileLocker::RemoveForeignLockFile(sFile, oForeign))
+		return false;
+
+	m_oLocalInfo.m_oInfo.m_bIsSaved = true;
+	return CheckLockLocalFile();
+}
+
+void CCefView_Private::LocalFile_CreateRecoveryDir()
+{
+	m_oLocalInfo.m_oInfo.m_sRecoveryDir = NSFile::CFileBinary::CreateTempFileWithUniqueName(m_pManager->m_oSettings.recover_path, L"DE_");
+	if (NSFile::CFileBinary::Exists(m_oLocalInfo.m_oInfo.m_sRecoveryDir))
+		NSFile::CFileBinary::Remove(m_oLocalInfo.m_oInfo.m_sRecoveryDir);
+
+	NSStringUtils::string_replace(m_oLocalInfo.m_oInfo.m_sRecoveryDir, L"\\", L"/");
+
+	std::wstring::size_type nPosPoint = m_oLocalInfo.m_oInfo.m_sRecoveryDir.rfind('.');
+	if (nPosPoint != std::wstring::npos && nPosPoint > m_pManager->m_oSettings.recover_path.length())
+	{
+		m_oLocalInfo.m_oInfo.m_sRecoveryDir = m_oLocalInfo.m_oInfo.m_sRecoveryDir.substr(0, nPosPoint);
+	}
+
+	NSDirectory::CreateDirectory(m_oLocalInfo.m_oInfo.m_sRecoveryDir);
+	CheckLockRecoveryFile();
+}
+
+// Opens the document from the disk again, in the same view. CCefView::reload() alone
+// shows the copy converted before, which is in the recovery folder.
+void CCefView_Private::LocalFile_Reload()
+{
+	m_oConverterToEditor.Stop();
+	RELEASEOBJECT(m_pLocalFileLocker);
+	RELEASEOBJECT(m_pLockRecover);
+
+	const std::wstring sOldRecoveryDir = m_oLocalInfo.m_oInfo.m_sRecoveryDir;
+	LocalFile_CreateRecoveryDir();
+	if (NSDirectory::Exists(sOldRecoveryDir))
+		NSDirectory::DeleteDirectory(sOldRecoveryDir);
+
+	{
+		CTemporaryCS oCS(&m_oLocalInfo.m_oCS);
+		m_oLocalInfo.m_oInfo.m_nCounterConvertion = 0;
+		m_oLocalInfo.m_oInfo.m_bIsSaved = true;	// false since it was opened as locked
+		m_oLocalInfo.m_oInfo.m_sPassword = L"";	// may be another one by now
+	}
+
+	LocalFile_Start();
+	m_pCefView->reload();
 }
 
 bool CCefView_Private::LocalFileSaveEnd_CheckSaveAs()
@@ -8830,20 +8915,7 @@ void CCefViewEditor::OpenLocalFile(const std::wstring& sFilePath, const int& nFi
 		}
 	}
 
-	m_pInternal->m_oLocalInfo.m_oInfo.m_sRecoveryDir = NSFile::CFileBinary::CreateTempFileWithUniqueName(m_pInternal->m_pManager->m_oSettings.recover_path, L"DE_");
-	if (NSFile::CFileBinary::Exists(m_pInternal->m_oLocalInfo.m_oInfo.m_sRecoveryDir))
-		NSFile::CFileBinary::Remove(m_pInternal->m_oLocalInfo.m_oInfo.m_sRecoveryDir);
-
-	NSStringUtils::string_replace(m_pInternal->m_oLocalInfo.m_oInfo.m_sRecoveryDir, L"\\", L"/");
-
-	std::wstring::size_type nPosPoint = m_pInternal->m_oLocalInfo.m_oInfo.m_sRecoveryDir.rfind('.');
-	if (nPosPoint != std::wstring::npos && nPosPoint > m_pInternal->m_pManager->m_oSettings.recover_path.length())
-	{
-		m_pInternal->m_oLocalInfo.m_oInfo.m_sRecoveryDir = m_pInternal->m_oLocalInfo.m_oInfo.m_sRecoveryDir.substr(0, nPosPoint);
-	}
-
-	NSDirectory::CreateDirectory(m_pInternal->m_oLocalInfo.m_oInfo.m_sRecoveryDir);
-	m_pInternal->CheckLockRecoveryFile();
+	m_pInternal->LocalFile_CreateRecoveryDir();
 
 	if (!m_pInternal->m_sCloudCryptSrc.empty())
 	{
@@ -9001,20 +9073,7 @@ void CCefViewEditor::CreateLocalFile(const AscEditorType& nFileFormatSrc, const 
 
 	NSStringUtils::string_replace(m_pInternal->m_oLocalInfo.m_oInfo.m_sFileSrc, L"\\", L"/");
 
-	m_pInternal->m_oLocalInfo.m_oInfo.m_sRecoveryDir = NSFile::CFileBinary::CreateTempFileWithUniqueName(m_pInternal->m_pManager->m_oSettings.recover_path, L"DE_");
-	if (NSFile::CFileBinary::Exists(m_pInternal->m_oLocalInfo.m_oInfo.m_sRecoveryDir))
-		NSFile::CFileBinary::Remove(m_pInternal->m_oLocalInfo.m_oInfo.m_sRecoveryDir);
-
-	NSStringUtils::string_replace(m_pInternal->m_oLocalInfo.m_oInfo.m_sRecoveryDir, L"\\", L"/");
-
-	std::wstring::size_type nPosPoint = m_pInternal->m_oLocalInfo.m_oInfo.m_sRecoveryDir.rfind('.');
-	if (nPosPoint != std::wstring::npos && nPosPoint > m_pInternal->m_pManager->m_oSettings.recover_path.length())
-	{
-		m_pInternal->m_oLocalInfo.m_oInfo.m_sRecoveryDir = m_pInternal->m_oLocalInfo.m_oInfo.m_sRecoveryDir.substr(0, nPosPoint);
-	}
-
-	NSDirectory::CreateDirectory(m_pInternal->m_oLocalInfo.m_oInfo.m_sRecoveryDir);
-	m_pInternal->CheckLockRecoveryFile();
+	m_pInternal->LocalFile_CreateRecoveryDir();
 
 	m_pInternal->LocalFile_Start();
 

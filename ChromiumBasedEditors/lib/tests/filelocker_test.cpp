@@ -87,6 +87,58 @@ int otherProcessSeesWriteLock(const std::wstring& file, off_t length = 0)
     return WEXITSTATUS(status);
 }
 
+// Another process that holds an fcntl lock on the file, as another program would,
+// until release() or the end of the test
+class LockingProcess
+{
+public:
+    explicit LockingProcess(const std::wstring& file)
+    {
+        const std::string fileA = U_TO_UTF8(file);
+        int ready[2], done[2];
+        if (0 != pipe(ready) || 0 != pipe(done))
+            return;
+        m_pid = fork();
+        if (0 == m_pid)
+        {
+            close(done[1]);
+            const int fd = open(fileA.c_str(), O_WRONLY);
+            struct flock lock = {};
+            lock.l_type = F_WRLCK;
+            lock.l_whence = SEEK_SET;
+            char c = (-1 != fd && 0 == fcntl(fd, F_SETLK, &lock)) ? 1 : 0;
+            if (1 != write(ready[1], &c, 1))
+                _exit(1);
+            // until the test closes its end
+            _exit(0 == read(done[0], &c, 1) ? 0 : 1);
+        }
+        close(ready[1]);
+        close(done[0]);
+        m_done = done[1];
+        char c = 0;
+        m_locked = 1 == read(ready[0], &c, 1) && 1 == c;
+        close(ready[0]);
+    }
+    ~LockingProcess() { release(); }
+
+    bool hasLock() const { return m_locked; }
+
+    void release()
+    {
+        if (-1 == m_done)
+            return;
+        close(m_done);
+        m_done = -1;
+        if (0 < m_pid)
+            waitpid(m_pid, nullptr, 0);
+    }
+
+private:
+    pid_t m_pid = -1;
+    int m_done = -1;
+    bool m_locked = false;
+};
+
 } // namespace
 
 TEST_F(FileLockerTest, LockWritesALockFileAndUnlockRemovesIt)
@@ -128,32 +180,8 @@ TEST_F(FileLockerTest, FcntlLockOfAnotherProcessLocksTheFile)
 {
     // e.g. a second instance of ours: its lock file looks like our own, so only
     // the fcntl lock tells. Taken directly here, so there's no lock file at all.
-    int ready[2], done[2];
-    ASSERT_EQ(pipe(ready), 0);
-    ASSERT_EQ(pipe(done), 0);
-    const std::string fileA = U_TO_UTF8(m_file);
-    const pid_t pid = fork();
-    ASSERT_NE(pid, -1);
-    if (0 == pid)
-    {
-        close(done[1]);
-        const int fd = open(fileA.c_str(), O_WRONLY);
-        struct flock lock = {};
-        lock.l_type = F_WRLCK;
-        lock.l_whence = SEEK_SET;
-        char c = (-1 != fd && 0 == fcntl(fd, F_SETLK, &lock)) ? 1 : 0;
-        if (1 != write(ready[1], &c, 1))
-            _exit(1);
-        // until the test closes its end
-        const ssize_t n = read(done[0], &c, 1);
-        _exit(0 == n ? 0 : 1);
-    }
-    close(ready[1]);
-    close(done[0]);
-
-    char locked = 0;
-    EXPECT_EQ(read(ready[0], &locked, 1), 1);
-    EXPECT_EQ(locked, 1);
+    LockingProcess other(m_file);
+    ASSERT_TRUE(other.hasLock());
     EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file), NSSystem::LockType::ltLocked);
     // refused right away, not waiting for the other process
     std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file));
@@ -161,9 +189,7 @@ TEST_F(FileLockerTest, FcntlLockOfAnotherProcessLocksTheFile)
     EXPECT_FALSE(NSSystem::CFileLocker::IsHandled(m_file));
     EXPECT_FALSE(NSFile::CFileBinary::Exists(lockFile()));
 
-    close(ready[0]);
-    close(done[1]);
-    waitpid(pid, nullptr, 0);
+    other.release();
     EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file), NSSystem::LockType::ltNone);
 }
 
@@ -962,6 +988,103 @@ TEST_F(FileLockerTest, UnlockKeepsALockFileSomeoneElseWroteWhileWeHadTheFileOpen
 
     ASSERT_TRUE(locker->Unlock());
     EXPECT_EQ(lockFileContent(), theirs);
+}
+
+// Overriding someone else's lock file (Euro-Office/DesktopEditors#89)
+
+TEST_F(FileLockerTest, ForeignLockFileIsReportedWithItsDetails)
+{
+    ASSERT_TRUE(NSFile::CFileBinary::SaveToFile(lockFile(),
+        L"Jane Doe,jdoe, host\\,1 ,28.12.2026 14:05,/home/jdoe/.config/libreoffice/4;"));
+
+    std::wstring owner;
+    NSSystem::ForeignLockFile foreign;
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file, &owner, &foreign), NSSystem::LockType::ltLocked);
+    EXPECT_TRUE(foreign.found);
+    EXPECT_EQ(owner, L"Jane Doe");
+    EXPECT_EQ(foreign.host, L"host,1");
+    EXPECT_EQ(foreign.date, L"28.12.2026 14:05");
+}
+
+TEST_F(FileLockerTest, ForeignLockFileCanBeRemovedAndTheDocumentLocked)
+{
+    ASSERT_TRUE(NSFile::CFileBinary::SaveToFile(lockFile(), kForeignLock));
+    NSSystem::ForeignLockFile foreign;
+    NSSystem::CFileLocker::IsLocked(m_file, nullptr, &foreign);
+
+    ASSERT_TRUE(NSSystem::CFileLocker::RemoveForeignLockFile(m_file, foreign));
+    EXPECT_FALSE(NSFile::CFileBinary::Exists(lockFile()));
+
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file, L"Me"));
+    ASSERT_TRUE(locker->Lock());
+    EXPECT_EQ(lockFileContent().rfind("Me,", 0), 0u) << lockFileContent();
+}
+
+TEST_F(FileLockerTest, LockFileWrittenAgainSinceTheQuestionStays)
+{
+    ASSERT_TRUE(NSFile::CFileBinary::SaveToFile(lockFile(), kForeignLock));
+    NSSystem::ForeignLockFile foreign;
+    NSSystem::CFileLocker::IsLocked(m_file, nullptr, &foreign);
+
+    ASSERT_TRUE(NSFile::CFileBinary::SaveToFile(lockFile(),
+        L"Third,third,third-host,29.12.2026 09:00,/home/third/.config;"));
+    const std::string theirs = lockFileContent();
+
+    EXPECT_FALSE(NSSystem::CFileLocker::RemoveForeignLockFile(m_file, foreign));
+    EXPECT_EQ(lockFileContent(), theirs);
+}
+
+TEST_F(FileLockerTest, LockFileThatIsGoneSinceTheQuestionIsNoObstacle)
+{
+    ASSERT_TRUE(NSFile::CFileBinary::SaveToFile(lockFile(), kForeignLock));
+    NSSystem::ForeignLockFile foreign;
+    NSSystem::CFileLocker::IsLocked(m_file, nullptr, &foreign);
+    ASSERT_TRUE(NSFile::CFileBinary::Remove(lockFile()));
+
+    EXPECT_TRUE(NSSystem::CFileLocker::RemoveForeignLockFile(m_file, foreign));
+}
+
+TEST_F(FileLockerTest, LockFileOfALockedDocumentIsNotOfferedAndNotRemoved)
+{
+    ASSERT_TRUE(NSFile::CFileBinary::SaveToFile(lockFile(), kForeignLock));
+    NSSystem::ForeignLockFile before;
+    NSSystem::CFileLocker::IsLocked(m_file, nullptr, &before);
+    ASSERT_TRUE(before.found);
+
+    // another process locks the document itself while the question is shown
+    LockingProcess other(m_file);
+    ASSERT_TRUE(other.hasLock());
+
+    NSSystem::ForeignLockFile now;
+    std::wstring owner;
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file, &owner, &now), NSSystem::LockType::ltLocked);
+    EXPECT_FALSE(now.found);
+    EXPECT_FALSE(owner.empty());
+    EXPECT_FALSE(NSSystem::CFileLocker::RemoveForeignLockFile(m_file, before));
+    EXPECT_TRUE(NSFile::CFileBinary::Exists(lockFile()));
+}
+
+TEST_F(FileLockerTest, ReadOnlyDocumentsLockFileIsNotOffered)
+{
+    if (geteuid() == 0)
+        GTEST_SKIP() << "root can write to read-only files";
+
+    ASSERT_TRUE(NSFile::CFileBinary::SaveToFile(lockFile(), kForeignLock));
+    ASSERT_EQ(chmod(U_TO_UTF8(m_file).c_str(), S_IRUSR), 0);
+
+    NSSystem::ForeignLockFile foreign;
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file, nullptr, &foreign), NSSystem::LockType::ltReadOnly);
+    EXPECT_FALSE(foreign.found);
+}
+
+TEST_F(FileLockerTest, OurOwnLockFileIsNotForeign)
+{
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file));
+    ASSERT_TRUE(locker->Lock());
+
+    NSSystem::ForeignLockFile foreign;
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file, nullptr, &foreign), NSSystem::LockType::ltNone);
+    EXPECT_FALSE(foreign.found);
 }
 
 // Both lock files together (CDocumentLockFiles), through the lockers
