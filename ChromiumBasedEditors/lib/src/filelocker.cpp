@@ -897,12 +897,9 @@ namespace NSSystem
 
 		bool Lock() override
 		{
-			if (IsUseLockFile())
-			{
-				m_pLockFiles.reset(new CDocumentLockFiles(m_sFile, LockFileAccess::Local, m_sUserFullName));
-				if (m_pLockFiles->IsLockedBySomeoneElse())
-					return false;
-			}
+			m_pLockFiles.reset(new CDocumentLockFiles(m_sFile, LockFileAccess::Local, m_sUserFullName));
+			if (m_pLockFiles->IsLockedBySomeoneElse())
+				return false;
 
 			bool bResult = true;
 			std::wstring sFileFull = CorrectPathW(m_sFile);
@@ -975,11 +972,6 @@ namespace NSSystem
 		}
 
 	public:
-		static bool IsUseLockFile()
-		{
-			return true;
-		}
-
 		// Whether the document itself is locked; the lock files are for CFileLocker::IsLocked
 		static LockType IsLockedInternal(const std::wstring& file)
 		{
@@ -1120,12 +1112,9 @@ namespace NSSystem
 
 		bool Lock() override
 		{
-			if (IsUseLockFile())
-			{
-				m_pLockFiles.reset(new CDocumentLockFiles(m_sFile, LockFileAccess::Local, m_sUserFullName));
-				if (m_pLockFiles->IsLockedBySomeoneElse())
-					return false;
-			}
+			m_pLockFiles.reset(new CDocumentLockFiles(m_sFile, LockFileAccess::Local, m_sUserFullName));
+			if (m_pLockFiles->IsLockedBySomeoneElse())
+				return false;
 
 			std::string sFileA = U_TO_UTF8(m_sFile);
 
@@ -1181,11 +1170,6 @@ namespace NSSystem
 		}
 
 	public:
-		static bool IsUseLockFile()
-		{
-			return true;
-		}
-
 		// Whether the document itself is locked; the lock files are for CFileLocker::IsLocked
 		static LockType IsLockedInternal(const std::wstring& file)
 		{
@@ -1254,7 +1238,7 @@ namespace NSSystem
 
 		bool Lock() override
 		{
-			if (IsUseLockFile() && m_bUseLockFiles)
+			if (m_bUseLockFiles)
 			{
 				m_pLockFiles.reset(new CDocumentLockFiles(m_sFile, LockFileAccess::Gio, m_sUserFullName));
 				if (m_pLockFiles->IsLockedBySomeoneElse())
@@ -1411,11 +1395,6 @@ namespace NSSystem
 					g_error_free (err);
 			}
 			return bResult;
-		}
-
-		static bool IsUseLockFile()
-		{
-			return true;
 		}
 
 		// Whether the document itself is locked; the lock files are for CFileLocker::IsLocked
