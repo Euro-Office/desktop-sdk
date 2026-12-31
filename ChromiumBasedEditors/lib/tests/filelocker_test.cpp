@@ -167,6 +167,26 @@ TEST_F(FileLockerTest, FcntlLockOfAnotherProcessLocksTheFile)
     EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file), NSSystem::LockType::ltNone);
 }
 
+TEST_F(FileLockerTest, ReadLockDoesNotHideAWriteLock)
+{
+    // The check gets only one of the locks it asks about, here the read lock if it
+    // asks about both kinds. Locks of a descriptor count within this process too.
+    const int fd = open(U_TO_UTF8(m_file).c_str(), O_RDWR);
+    ASSERT_NE(fd, -1);
+    struct flock lock = {};
+    lock.l_type = F_RDLCK;
+    lock.l_whence = SEEK_SET;
+    lock.l_len = 1;
+    EXPECT_EQ(fcntl(fd, F_OFD_SETLK, &lock), 0);
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file), NSSystem::LockType::ltNone);
+
+    lock.l_type = F_WRLCK;
+    lock.l_start = 1;
+    EXPECT_EQ(fcntl(fd, F_OFD_SETLK, &lock), 0);
+    EXPECT_EQ(NSSystem::CFileLocker::IsLocked(m_file), NSSystem::LockType::ltLocked);
+    close(fd);
+}
+
 TEST_F(FileLockerTest, LockFileUsesTheLibreOfficeFormat)
 {
     std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file));

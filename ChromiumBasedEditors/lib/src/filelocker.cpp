@@ -1174,10 +1174,12 @@ namespace NSSystem
 
 				struct flock _lock;
 				memset(&_lock, 0, sizeof(_lock));
+				// Asks about write locks only: F_WRLCK would ask about read locks too, and
+				// F_GETLK returns just one lock, so a read lock could hide a write lock.
 				// Has to be set: 0 is F_RDLCK on Linux, but not a valid type on macOS.
-				// If fcntl fails (e.g. no lock support), it stays F_WRLCK.
-				_lock.l_type = F_WRLCK;
-				if (0 == fcntl(nDescriptor, F_GETLK, &_lock) && F_WRLCK == (_lock.l_type & F_WRLCK))
+				_lock.l_type = F_RDLCK;
+				fcntl(nDescriptor, F_GETLK, &_lock);
+				if (F_WRLCK == (_lock.l_type & F_WRLCK))
 					lockType = LockType::ltLocked;
 				close(nDescriptor);
 			}
