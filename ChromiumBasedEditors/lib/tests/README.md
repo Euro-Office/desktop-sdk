@@ -9,6 +9,21 @@ The SDK is normally built as part of desktop-apps
 both projects. See `desktop-apps/win-linux/tests/README.md` for how to run
 them. The Linux docker build runs them on every build.
 
+## Running them without CEF
+
+`.github/workflows/unit-tests.yml` runs every suite on pull requests and main
+through `ci/CMakeLists.txt`, which needs neither CEF nor a core build: core
+(next to desktop-sdk) comes as a prebuilt package and Qt from the system.
+
+```bash
+python3 ../core/scripts/core_package.py fetch --core ../core --platform linux-amd64 --product desktop --dest core-package
+cmake -S ChromiumBasedEditors/lib/tests/ci -B build -G Ninja -DEO_BUILD_TESTS=ON -DEO_CORE_PREBUILT_DIR=$PWD/core-package
+cmake --build build && ctest --test-dir build --output-on-failure
+```
+
+The core checkout must be a commit that has a package (the workflow picks the
+newest recent one).
+
 ## Adding a suite
 
 1. Add `<name>_test.cpp` here.
