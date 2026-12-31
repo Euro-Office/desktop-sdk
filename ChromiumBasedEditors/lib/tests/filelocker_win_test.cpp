@@ -13,8 +13,8 @@
 #include "../../../../core/DesktopEditor/common/Directory.h"
 
 // File locking for local documents on Windows (src/filelocker.cpp,
-// CFileLockerWin): the locker keeps the document open from Lock() to Unlock()
-// and a save writes through that handle.
+// CFileLockerWin): the locker keeps the document open from Lock() to Unlock(),
+// and a save opens the file at the path again and writes through that handle.
 
 namespace {
 
@@ -100,8 +100,31 @@ TEST_F(FileLockerWinTest, SaveWritesTheOpenedFile)
     EXPECT_EQ(content(L"replaced"), "replaced");
 }
 
+// Other programs still can't write the document after a save
+TEST_F(FileLockerWinTest, SaveKeepsTheDocumentLocked)
+{
+    std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file));
+    ASSERT_NE(locker, nullptr);
+    ASSERT_TRUE(locker->Lock());
+
+    EXPECT_TRUE(save(*locker, "saved"));
+
+    HANDLE other = CreateFileW(m_file.c_str(), GENERIC_WRITE,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               NULL, OPEN_EXISTING, 0, NULL);
+    const DWORD error = GetLastError();
+    EXPECT_EQ(other, INVALID_HANDLE_VALUE);
+    EXPECT_EQ(error, (DWORD)ERROR_SHARING_VIOLATION);
+    if (INVALID_HANDLE_VALUE != other)
+        CloseHandle(other);
+    locker->Unlock();
+
+    EXPECT_EQ(content(L"opened"), "saved");
+}
+
 // Euro-Office/DesktopEditors#532: the save went to the file the locker still
-// held, and was lost when the document was closed.
+// held, and was lost when the document was closed. A junction on the local disk
+// stands in for the share.
 TEST_F(FileLockerWinTest, SaveWritesTheFileThatReplacedTheOpenedOne)
 {
     std::unique_ptr<NSSystem::CFileLocker> locker(NSSystem::CFileLocker::Create(m_file));

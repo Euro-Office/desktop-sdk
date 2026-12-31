@@ -882,16 +882,19 @@ namespace NSSystem
 		// temporary name and rename it over the document): some servers allow
 		// that although the handle doesn't share deletion. Writing through the
 		// handle then only changes the replaced file, and the save is lost
-		// without an error (Euro-Office/DesktopEditors#532): open the file that
-		// is at the path now. The save then overwrites it.
+		// without an error (Euro-Office/DesktopEditors#532). Comparing file
+		// indexes doesn't tell: a share on macOS gives the path the old file's
+		// index while the handle is open. So every save opens the file that is
+		// at the path now, and overwrites it. The lock files stay.
 		bool StartWrite() override
 		{
-			if (!IsHandleCurrent())
-			{
-				Unlock();
-				Lock();
-			}
-			return IsHandleCurrent();
+			if (INVALID_HANDLE_VALUE == m_nDescriptor)
+				return false;
+			CloseHandle(m_nDescriptor);
+
+			std::wstring sFileFull = CorrectPathW(m_sFile);
+			m_nDescriptor = CreateFileW(sFileFull.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+			return INVALID_HANDLE_VALUE != m_nDescriptor;
 		}
 
 		bool SeekFile(DWORD dwPosition) override
@@ -915,35 +918,6 @@ namespace NSSystem
 			bool bResult = false;
 			if ( m_nDescriptor != INVALID_HANDLE_VALUE )
 				bResult = ::WriteFile(m_nDescriptor, pData, dwBytesToWrite, &dwSizeWrite, NULL) == TRUE;
-			return bResult;
-		}
-
-	private:
-		// Whether the handle is open and refers to the file at the path. The path
-		// is opened for its attributes only, sharing everything, so this neither
-		// conflicts with our handle nor with other programs.
-		bool IsHandleCurrent()
-		{
-			if (INVALID_HANDLE_VALUE == m_nDescriptor)
-				return false;
-
-			BY_HANDLE_FILE_INFORMATION oOpened;
-			if (!GetFileInformationByHandle(m_nDescriptor, &oOpened))
-				return false;
-
-			std::wstring sFileFull = CorrectPathW(m_sFile);
-			HANDLE hCurrent = CreateFileW(sFileFull.c_str(), FILE_READ_ATTRIBUTES,
-										  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-										  NULL, OPEN_EXISTING, 0, NULL);
-			if (INVALID_HANDLE_VALUE == hCurrent)
-				return false;
-
-			BY_HANDLE_FILE_INFORMATION oCurrent;
-			bool bResult = GetFileInformationByHandle(hCurrent, &oCurrent) &&
-						   oOpened.dwVolumeSerialNumber == oCurrent.dwVolumeSerialNumber &&
-						   oOpened.nFileIndexHigh == oCurrent.nFileIndexHigh &&
-						   oOpened.nFileIndexLow == oCurrent.nFileIndexLow;
-			CloseHandle(hCurrent);
 			return bResult;
 		}
 
