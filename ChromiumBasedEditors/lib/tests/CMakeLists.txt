@@ -40,6 +40,16 @@ if(UNIX)
     endif()
 endif()
 
+# The Windows locker, which keeps the document open from Lock() to Unlock()
+if(WIN32)
+    add_core_gtest(
+        NAME    ascdocumentscore_filelocker_win_test
+        SOURCES ${CMAKE_CURRENT_LIST_DIR}/filelocker_win_test.cpp ${SDK_SRC}/filelocker.cpp
+        LIBS    kernel
+        GTEST_MAIN
+    )
+endif()
+
 # The key and certificate files are in data/certificate
 add_core_gtest(
     NAME    ascdocumentscore_certificatecheck_test

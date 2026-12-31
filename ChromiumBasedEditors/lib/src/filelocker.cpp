@@ -877,6 +877,26 @@ namespace NSSystem
 			return bResult;
 		}
 
+		// The handle is opened when the document is opened. On a network share
+		// another computer can replace the file meanwhile (save a new one under a
+		// temporary name and rename it over the document): some servers allow
+		// that although the handle doesn't share deletion. Writing through the
+		// handle then only changes the replaced file, and the save is lost
+		// without an error (Euro-Office/DesktopEditors#532). Comparing file
+		// indexes doesn't tell: a share on macOS gives the path the old file's
+		// index while the handle is open. So every save opens the file that is
+		// at the path now, and overwrites it. The lock files stay.
+		bool StartWrite() override
+		{
+			if (INVALID_HANDLE_VALUE == m_nDescriptor)
+				return false;
+			CloseHandle(m_nDescriptor);
+
+			std::wstring sFileFull = CorrectPathW(m_sFile);
+			m_nDescriptor = CreateFileW(sFileFull.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+			return INVALID_HANDLE_VALUE != m_nDescriptor;
+		}
+
 		bool SeekFile(DWORD dwPosition) override
 		{
 			bool bResult = false;
