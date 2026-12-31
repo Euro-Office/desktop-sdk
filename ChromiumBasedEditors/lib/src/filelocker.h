@@ -90,6 +90,8 @@ namespace NSSystem
 		bool Exists() const;
 		// Writes Serialize() and remembers the bytes if that succeeds
 		bool Write(LockFileWrite mode);
+		// Keeps the file open until the result is reset; null if it can't, or through GIO
+		std::shared_ptr<void> KeepOpen() const;
 		// Removes the file if it still holds the bytes we wrote: someone may have
 		// taken the lock over while we had the document open
 		void Release();

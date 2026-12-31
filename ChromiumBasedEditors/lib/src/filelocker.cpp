@@ -347,8 +347,12 @@ namespace NSSystem
 
 		// Opens a file for writing and keeps it open until the result is reset; null if it can't.
 		// Child processes don't inherit it: one would keep the file from being removed.
-		std::shared_ptr<void> KeepOpen(const std::wstring& path)
+		std::shared_ptr<void> KeepLockFileOpen(const std::wstring& path, LockFileAccess access)
 		{
+			// Not supported: the path is a URI (e.g. smb://), which local file calls can't open
+			if (LockFileAccess::Gio == access)
+				return nullptr;
+
 #ifdef _WIN32
 			HANDLE hFile = CreateFileW(CorrectPathW(path).c_str(), GENERIC_WRITE,
 									   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
@@ -401,6 +405,11 @@ namespace NSSystem
 			return false;
 		m_sWritten = content;
 		return true;
+	}
+
+	std::shared_ptr<void> CLockFile::KeepOpen() const
+	{
+		return KeepLockFileOpen(m_sPath, m_eAccess);
 	}
 
 	void CLockFile::Release()
@@ -793,7 +802,7 @@ namespace NSSystem
 		// PowerPoint takes an owner file nobody has open for a leftover one and names nobody
 		if (LockFileOwner::Us == owner && m_pMs &&
 			m_pMs->Write(wasOurs && m_pMs->HasOurName() ? LockFileWrite::Replace : LockFileWrite::CreateNew))
-			m_pMsOpen = KeepOpen(m_pMs->GetPath());
+			m_pMsOpen = m_pMs->KeepOpen();
 		return owner;
 	}
 
