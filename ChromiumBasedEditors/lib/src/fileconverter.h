@@ -33,6 +33,11 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+/*
+ * SPDX-FileCopyrightText: Euro-Office contributors
+ * Modified by Euro-Office contributors, see MODIFICATIONS.txt
+ */
+
 #ifndef ASC_CEFCONVERTER_FILECONVERTER_H
 #define ASC_CEFCONVERTER_FILECONVERTER_H
 
@@ -47,6 +52,7 @@
 #include "../../../../core/Common/OfficeFileErrorDescription.h"
 
 #include "./x2t.h"
+#include "./filesnapshot.h"
 
 std::wstring GetPresentationThemes(CAscApplicationManager* pManager)
 {
@@ -362,6 +368,9 @@ class CASCFileConverterToEditor : public NSThreads::CBaseThread
 public:
 	CAscLocalFileInfo m_oInfo;
 
+	// the document's file as it was opened or last saved
+	NSSystem::CFileSnapshot m_oSnapshot;
+
 	IASCFileConverterEvents* m_pEvents;
 	CAscApplicationManager* m_pManager;
 	CCefView* m_pView;
@@ -594,6 +603,9 @@ public:
 		sLocalFilePath = CorrectPathW(sLocalFilePath);
 		sDestinationPath = CorrectPathW(sDestinationPath);
 
+		m_oSnapshot.Take(m_oInfo.m_sFileSrc);
+		std::wstring sOpenedPath = sDestinationPath;
+
 		// пустые файлы
 		if (true)
 		{
@@ -608,6 +620,7 @@ public:
 					else if (m_oInfo.m_nCurrentFileFormat & AVS_OFFICESTUDIO_FILE_SPREADSHEET)
 						nFormatEmpty = AscEditorType::etSpreadsheet;
 
+					sOpenedPath = sLocalFilePath;
 					sLocalFilePath = m_pManager->GetNewFilePath(nFormatEmpty);
 				}
 				oFileEmptyCheck.CloseFile();
@@ -642,6 +655,9 @@ public:
 			m_bRunThread = FALSE;
 			return 0;
 		}
+
+		// of our copy, which is what the user edits
+		m_oSnapshot.SetHash(NSSystem::CFileSnapshot::GetHash(sOpenedPath));
 
 		if (bIsCopied && (m_oInfo.m_nCurrentFileFormat == AVS_OFFICESTUDIO_FILE_CROSSPLATFORM_PDF || m_oInfo.m_nCurrentFileFormat == AVS_OFFICESTUDIO_FILE_CROSSPLATFORM_PDFA))
 			NSSystem::CFileLocker::RemoveRestrictionFlags(sDestinationPath);
@@ -938,6 +954,9 @@ class CASCFileConverterFromEditor : public NSThreads::CBaseThread
 public:
 	CAscLocalFileInfo m_oInfo;
 
+	// what the last save wrote
+	NSSystem::CFileSnapshot m_oSaved;
+
 	std::wstring m_sOriginalFileNameCrossPlatform;
 	bool m_bIsRetina;
 	int m_nTypeEditorFormat;
@@ -1189,6 +1208,10 @@ public:
 		int nReturnCode = NSX2T::Convert(sConverterExe, sTempFileForParams, m_pManager, m_pManager->m_pInternal->m_bIsEnableConvertLogs);
 
 		m_bIsRetina = false;
+
+		const std::wstring& sSavedPath = m_pLocker ? sLockerSavedPath : sLocalFilePath;
+		m_oSaved.Take(sSavedPath);
+		m_oSaved.SetHash(NSSystem::CFileSnapshot::GetHash(sSavedPath));
 
 		if (!m_pManager->m_pInternal->m_bDebugInfoSupport)
 		{
